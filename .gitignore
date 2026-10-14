@@ -1,0 +1,13 @@
+# 源仓库 .gitignore 中指向未迁移路径的条目（deploy/robots/*、tools/gmr、motions/g1、
+# motions/edu3/tmp_convert 等）已去掉，其余保留。
+*.egg-info
+.vscode/
+.idea
+outputs
+logs
+wandb
+MUJOCO_LOG.TXT
+simulate/build
+build/
+__pycache__/
+*.py[cod]
