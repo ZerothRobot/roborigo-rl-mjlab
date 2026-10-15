@@ -175,8 +175,10 @@ from origo_description import JOINT_NAMES, get_action_scale, get_joint_limits
 
 `assets/robots/origo/` 携带 `mjcf/origo.xml` + `meshes/*.STL` 的本地副本，取自
 `origo-description` 的权威资产。副本为**原样拷贝**：未添加任何 site/sensor、
-未删除世界层 floor、未改动 `<option>`，与迁移来源保持一致（本阶段不引入 IMU /
-脚底 site，因而速度/跟踪任务不使用依赖它们的观测项与奖励项 —— 见下条）。
+未改动 `<option>`；根 body 与权威资产一致置于站立高度 `pos="0 0 0.368"`
+（默认位形足底落在 `z=0`），worldbody 不含 floor 等场景几何，地面由本仓库的
+terrain 提供。本阶段不引入 IMU / 脚底 site，因而速度/跟踪任务不使用依赖它们的
+观测项与奖励项（见下条）。
 
 ### 观测与奖励：与源仓库逐项一致
 
