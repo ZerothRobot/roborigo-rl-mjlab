@@ -25,7 +25,11 @@ dependencies = [
   "mujoco-warp==3.5.0",
   "warp-lang==1.12.1",
   "scipy>=1.16.0",
+  "origo-description",
 ]
+
+[tool.uv.sources]
+origo-description = { path = "../origo-description", editable = true }
 
 # 注：**不**声明 mjlab.tasks 入口点。任务通过 scripts/train.py（及 play/list_envs）
 # 里显式的 `import origo_rl_mjlab.tasks` 注册，与源仓库的做法一致。

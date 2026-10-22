@@ -9,6 +9,16 @@ from origo_rl_mjlab import SRC_PATH
 from mjlab.actuator import BuiltinPositionActuatorCfg, DelayedActuatorCfg
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
 from mjlab.utils.os import update_assets
+
+from origo_description import (
+  ACTION_SCALE,
+  INITIAL_BASE_POSITION,
+  INITIAL_JOINT_POSITIONS,
+  get_actuator_group,
+  get_gains,
+  get_sim_effort_limit,
+  get_velocity_limit,
+)
 from mjlab.utils.spec_config import CollisionCfg
 
 ORIGO_XML = SRC_PATH / "assets/robots/origo/mjcf/origo.xml"
@@ -48,6 +58,8 @@ def _assert_joint_order_matches_mjcf() -> None:
 
 _assert_joint_order_matches_mjcf()
 
+ORIGO_VELOCITY_LIMITS = {name: get_velocity_limit(name) for name in ORIGO_JOINT_NAMES}
+
 
 def get_assets(meshdir: str) -> dict[str, bytes]:
   assets: dict[str, bytes] = {}
@@ -61,39 +73,37 @@ def get_spec() -> mujoco.MjSpec:
   return spec
 
 
-ORIGO_ACTUATOR_LEG = BuiltinPositionActuatorCfg(
-  target_names_expr=(".*_thigh_pitch_joint", ".*_knee_joint"),
-  stiffness=100.0, damping=3.0, effort_limit=50.0, armature=0.02649,
+def _actuator_cfg(name: str, patterns: tuple[str, ...]) -> BuiltinPositionActuatorCfg:
+  joint = next(
+    joint_name for joint_name in ORIGO_JOINT_NAMES
+    if get_actuator_group(joint_name).name == name
+  )
+  stiffness, damping = get_gains(joint)
+  return BuiltinPositionActuatorCfg(
+    target_names_expr=patterns,
+    stiffness=stiffness,
+    damping=damping,
+    effort_limit=get_sim_effort_limit(joint),
+    armature=get_actuator_group(joint).armature,
+  )
+
+
+ORIGO_ACTUATOR_LEG = _actuator_cfg(
+  "leg", (".*_thigh_pitch_joint", ".*_knee_joint")
 )
-ORIGO_ACTUATOR_LATERAL = BuiltinPositionActuatorCfg(
-  target_names_expr=(".*_thigh_roll_joint", ".*_thigh_yaw_joint", "torso_joint"),
-  stiffness=80.0, damping=2.5, effort_limit=20.0, armature=0.0067367,
+ORIGO_ACTUATOR_LATERAL = _actuator_cfg(
+  "lateral", (".*_thigh_roll_joint", ".*_thigh_yaw_joint", "torso_joint")
 )
-ORIGO_ACTUATOR_ANKLE = BuiltinPositionActuatorCfg(
-  target_names_expr=(".*_ankle_pitch_joint", ".*_ankle_roll_joint"),
-  stiffness=40.0, damping=1.5, effort_limit=40.0, armature=0.0067367,
+ORIGO_ACTUATOR_ANKLE = _actuator_cfg(
+  "ankle", (".*_ankle_pitch_joint", ".*_ankle_roll_joint")
 )
-ORIGO_ACTUATOR_ARM = BuiltinPositionActuatorCfg(
-  target_names_expr=(".*_arm_.*_joint", ".*_elbow_pitch_joint"),
-  stiffness=30.0, damping=1.2, effort_limit=10.0, armature=0.0067367,
+ORIGO_ACTUATOR_ARM = _actuator_cfg(
+  "arm", (".*_arm_.*_joint", ".*_elbow_pitch_joint")
 )
 
 ORIGO_HOME_KEYFRAME = EntityCfg.InitialStateCfg(
-  pos=(0.0, 0.0, 0.40),
-  joint_pos={
-    "left_thigh_pitch_joint": -0.10,
-    "right_thigh_pitch_joint": 0.10,
-    "left_knee_joint": 0.30,
-    "right_knee_joint": -0.30,
-    "left_ankle_pitch_joint": -0.20,
-    "right_ankle_pitch_joint": 0.20,
-    "left_arm_pitch_joint": -0.15,
-    "right_arm_pitch_joint": 0.15,
-    "left_arm_roll_joint": 0.05,
-    "right_arm_roll_joint": -0.05,
-    "left_elbow_pitch_joint": 0.60,
-    "right_elbow_pitch_joint": -0.60,
-  },
+  pos=tuple(INITIAL_BASE_POSITION),
+  joint_pos=dict(INITIAL_JOINT_POSITIONS),
   joint_vel={".*": 0.0},
 )
 
@@ -145,18 +155,5 @@ def get_origo_robot_cfg(
   )
 
 
-ORIGO_ACTION_SCALE: dict[str, float] = {}
-for actuator in ORIGO_ARTICULATION.actuators:
-  assert isinstance(actuator, BuiltinPositionActuatorCfg)
-  assert actuator.effort_limit is not None
-  for pattern in actuator.target_names_expr:
-    if pattern == ".*_thigh_pitch_joint" or pattern == ".*_knee_joint":
-      value = 0.125
-    elif pattern in (".*_thigh_roll_joint", ".*_thigh_yaw_joint", "torso_joint"):
-      value = 0.0625
-    elif pattern in (".*_ankle_pitch_joint", ".*_ankle_roll_joint"):
-      value = 0.25
-    else:
-      value = 1.0 / 12.0
-    ORIGO_ACTION_SCALE[pattern] = value
+ORIGO_ACTION_SCALE: dict[str, float] = ACTION_SCALE
 

@@ -180,8 +180,10 @@ from origo_description import JOINT_NAMES, get_action_scale, get_joint_limits
 权威资产一致置于站立高度 `pos="0 0 0.368"`（默认位形足底落在 `z=0`），worldbody
 不含 floor 等场景几何，地面由本仓库的 terrain 提供。
 
-权威 MJCF 已包含 `imu` site 与 `imu_ang_vel` / `imu_lin_vel` / `imu_lin_acc`
-三个 sensor，因此速度与跟踪任务可以使用 `robot/imu_ang_vel`。本仓库仍不引入脚底
+权威 MJCF 已包含 `imu` site、`imu_quat` `framequat` 及 `imu_ang_vel` / `imu_lin_vel` /
+`imu_lin_acc` 三个 sensor，因此任务可以使用 `robot/imu_ang_vel`。训练 reset 使用
+`origo-description` 中的 `base_position=0.3617`；MJCF 默认根站立高度 `0.368` 用于零关节角位形。
+本仓库仍不引入脚底
 site，脚底相关观测与奖励继续不启用。
 
 ### 观测与奖励：与源仓库逐项一致
