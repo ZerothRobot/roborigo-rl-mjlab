@@ -187,25 +187,27 @@ register_baseline(Baseline(
 
 register_baseline(Baseline(
   key="origo-velocity-walk-sota",
-  title="Origo SOTA: 标准速度行走 (Origo-Flat)",
-  task_id="Origo-Flat",
+  title="Origo SOTA: 标准速度行走 (Origo-Flat-No-IMU)",
+  task_id="Origo-Flat-No-IMU",
   checkpoint="baselines/origo_velocity_walk_sota/model_9999.pt",
   iteration=9999,
   log_path="logs/rsl_rl/edu3_nqj13_velocity/2026-08-31_03-49-28/model_9999.pt",
   description=(
-    "标准 PPO 速度跟踪策略（非 AMP），当前速度任务最优模型，完整训练 9999 iter。"
+    "标准 PPO 速度跟踪策略（非 AMP），完整训练 9999 iter。"
+    "该检查点不含 base 角速度/线速度观测，回放需用 No-IMU 变体。"
   ),
 ))
 
 register_baseline(Baseline(
   key="origo-tracking-walk-sota",
-  title="Origo SOTA: 运动模仿跟踪 (Origo-Tracking)",
-  task_id="Origo-Tracking",
+  title="Origo SOTA: 运动模仿跟踪 (Origo-Tracking-Full-State)",
+  task_id="Origo-Tracking-Full-State",
   checkpoint="baselines/origo_tracking_walk_sota/model_7000.pt",
   iteration=7000,
   log_path="logs/rsl_rl/edu3_nqj13_tracking/2026-08-31_03-18-28/model_7000.pt",
   description=(
     "BeyondMimic 全身运动跟踪策略，最新一次完整训练（7000 iter）。"
+    "该检查点使用旧的锚点位置观测，回放需用 Full-State 变体；"
     "回放使用任务默认动作 amp_omni/walk.npz。"
   ),
 ))

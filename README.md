@@ -65,9 +65,11 @@ python -c "import mjlab, importlib.metadata as m; print('mjlab', m.version('mjla
 
 | 任务 ID | 类型 | 实验名（日志目录） |
 |---|---|---|
-| `Origo-Flat` | 平地速度跟踪 | `origo_velocity` |
-| `Origo-Tracking` | 动作跟踪（BeyondMimic） | `origo_tracking` |
-| `Origo-Tracking-No-State-Estimation` | 动作跟踪（无状态估计） | `origo_tracking` |
+| `Origo-Flat` | 平地速度跟踪（含 IMU 陀螺） | `origo_velocity` |
+| `Origo-Flat-No-IMU` | 平地速度跟踪（旧观测，无 IMU） | `origo_velocity` |
+| `Origo-Tracking` | 动作跟踪（可部署观测，含 IMU 陀螺） | `origo_tracking` |
+| `Origo-Tracking-Full-State` | 动作跟踪（旧的全状态观测） | `origo_tracking` |
+| `Origo-Tracking-No-State-Estimation` | `Origo-Tracking` 的兼容别名 | `origo_tracking` |
 | `Origo-GetUp` | 起身（合并为一个任务，渐进式配方） | `origo_getup` |
 | `Origo-AMP-Flat` | AMP 全向行走 | `origo_amp` |
 | `Origo-AMP-Flat-Recovery` | AMP 跌倒起身 | `origo_amp_recovery` |
@@ -174,18 +176,46 @@ from origo_description import JOINT_NAMES, get_action_scale, get_joint_limits
 ### 资产：本地副本
 
 `assets/robots/origo/` 携带 `mjcf/origo.xml` + `meshes/*.STL` 的本地副本，取自
-`origo-description` 的权威资产。副本为**原样拷贝**：未添加任何 site/sensor、
-未改动 `<option>`；根 body 与权威资产一致置于站立高度 `pos="0 0 0.368"`
-（默认位形足底落在 `z=0`），worldbody 不含 floor 等场景几何，地面由本仓库的
-terrain 提供。本阶段不引入 IMU / 脚底 site，因而速度/跟踪任务不使用依赖它们的
-观测项与奖励项（见下条）。
+`origo-description` 的权威资产。副本为**原样拷贝**：未改动 `<option>`；根 body 与
+权威资产一致置于站立高度 `pos="0 0 0.368"`（默认位形足底落在 `z=0`），worldbody
+不含 floor 等场景几何，地面由本仓库的 terrain 提供。
+
+权威 MJCF 已包含 `imu` site 与 `imu_ang_vel` / `imu_lin_vel` / `imu_lin_acc`
+三个 sensor，因此速度与跟踪任务可以使用 `robot/imu_ang_vel`。本仓库仍不引入脚底
+site，脚底相关观测与奖励继续不启用。
 
 ### 观测与奖励：与源仓库逐项一致
 
 任务配置（含奖励权重、std、指令范围、超参）**逐项沿用源仓库 `rl_mjlab` 的取值**，
-未做重新标定。因此缺少 IMU site / 脚底 site 时，被源仓库显式移除的那些观测项与
-奖励项（`base_lin_vel`/`base_ang_vel`/`foot_*`、`foot_clearance`/`foot_slip`/
-`soft_landing`/`angular_momentum`）在本仓库同样不启用。
+未做重新标定。当前差异仅来自 IMU 与脚底 site：
+
+- 速度任务：actor 的 `base_ang_vel` 读 `robot/imu_ang_vel`；critic 另保留
+  `base_lin_vel`（`robot/imu_lin_vel`，仿真线速度）。
+- 跟踪任务：主任务 `Origo-Tracking` 使用可部署观测契约，保留 IMU 陀螺，去掉
+  不可测的 `motion_anchor_pos_b` 与 `base_lin_vel`；旧的全状态观测保留为
+  `Origo-Tracking-Full-State`。
+- 因缺少脚底 site，`foot_*`、`foot_clearance`、`foot_slip`、`soft_landing`、
+  `angular_momentum` 等观测项与奖励项仍不启用。
+
+> **兼容性**：速度任务 actor 增加 3 维 `base_ang_vel`（观测维度 71 → 74）；
+> `Origo-Tracking` 的观测组成由“锚点位置 + 锚点姿态”改为“IMU 陀螺 + 锚点姿态”，
+> 维度仍为 114 但语义不同。两类旧检查点都不能直接复用于新任务；速度旧观测用
+> `Origo-Flat-No-IMU` 回放，跟踪旧观测用 `Origo-Tracking-Full-State` 回放。
+
+当前观测维度（actor / critic）：
+
+| 任务 | actor | critic |
+|---|---|---|
+| `Origo-Flat` | 74 | 77 |
+| `Origo-Flat-No-IMU` | 71 | 71 |
+| `Origo-Tracking` | 114 | 228 |
+| `Origo-Tracking-Full-State` | 114 | 222 |
+| `Origo-Tracking-No-State-Estimation` | 114 | 228 |
+
+> `Origo-Tracking` 的 114 维是 mjlab 训练契约，不是 `origo-deploy` 的 120 维学生策略契约。
+> 部署策略的 120 维对应 isaaclab tracking 的槽位顺序（含 anchor pos 与 base lin vel 槽位）。
+> 当前 IMU 安装姿态为单位四元数，`motion_anchor_ori_b` 仍由 torso link 姿态计算；
+> 若安装旋转非单位，需要改为“IMU 四元数 × torso yaw”。
 
 ### 效果展示线（`baselines/` + `baselines.py`）
 
@@ -198,11 +228,12 @@ terrain 提供。本阶段不引入 IMU / 脚底 site，因而速度/跟踪任�
 |---|---|---|---|
 | `origo-getup-progress-sota` | `Origo-GetUp` | 4999 | `baselines/origo_getup_progress_sota/model_4999.pt` |
 | `origo-amp-walk-sota` | `Origo-AMP-Flat` | 31699 | `baselines/origo_amp_walk_sota/model_31699.pt` |
-| `origo-velocity-walk-sota` | `Origo-Flat` | 9999 | `baselines/origo_velocity_walk_sota/model_9999.pt` |
-| `origo-tracking-walk-sota` | `Origo-Tracking` | 7000 | `baselines/origo_tracking_walk_sota/model_7000.pt` |
+| `origo-velocity-walk-sota` | `Origo-Flat-No-IMU` | 9999 | `baselines/origo_velocity_walk_sota/model_9999.pt` |
+| `origo-tracking-walk-sota` | `Origo-Tracking-Full-State` | 7000 | `baselines/origo_tracking_walk_sota/model_7000.pt` |
 
-四个条目均已实测：能加载进对应任务并跑出动作。清单与各模型的评测结论见
-[`baselines/README.md`](baselines/README.md)。
+四个条目此前均已实测；本次 IMU 资产接入后，速度与跟踪两个条目的 `task_id` 改为
+旧观测变体（`Origo-Flat-No-IMU` / `Origo-Tracking-Full-State`），需重新确认加载。
+清单与各模型的评测结论见 [`baselines/README.md`](baselines/README.md)。
 
 两点说明：
 
@@ -243,10 +274,13 @@ AMP 在上游 `rsl-rl-lib` 任何版本中都不存在，因此本仓库携带�
 - [x] 关节顺序导入期自检
 - [x] 迁移后逐任务冒烟（6 个任务）
 - [x] 效果展示线：4 个 SOTA 检查点 + 注册表 + `baselines/README.md` + `sync_baselines.py`
+- [ ] 重新实测 `Origo-Flat-No-IMU` / `Origo-Tracking-Full-State` 的基线加载
 - [ ] 机器人资产接入显式声明所依据的 `origo-description` 版本
 - [ ] 迁移验收对拍：观测维度 / 奖励项 / 首轮指标与迁移来源一致（一次性验收，不做常态检查）
-- [ ] `Origo-Tracking-No-State-Estimation` 当前不可用（observer 引用了 MJCF 里不存在的
-      `robot/imu_*` builtin sensor）——该问题在迁移来源中同样存在，待定是否修正
+- [x] MJCF 接入 `imu` site 与 `imu_ang_vel` / `imu_lin_vel` / `imu_lin_acc`
+- [x] 速度任务 actor 接入 `robot/imu_ang_vel`
+- [x] `Origo-Tracking-No-State-Estimation` 可用（MJCF 已包含 `robot/imu_ang_vel`）
+- [ ] `Origo-Tracking-Full-State` 新增变体冒烟
 - [ ] 视需要升级到 mjlab 1.6.0（届时需合并 `src/origo_rl_mjlab/tasks/` 下的框架副本）
 
 ---

@@ -109,8 +109,9 @@ def torso_ang_vel_b(
 ) -> torch.Tensor:
     """Torso angular velocity in the torso body frame (IMU-gyro substitute).
 
-    Robots without an IMU site (e.g. Origo) get their base angular-rate
-    observation from the torso link instead.
+    The AMP observation uses the torso link rather than the base IMU so the
+    torso joint motion is included.  The canonical MJCF also exposes
+    ``robot/imu_ang_vel`` for tasks that need the base-frame gyro directly.
     """
     asset: Entity = env.scene[torso_cfg.name]
     quat = asset.data.body_link_quat_w[:, torso_cfg.body_ids[0]]

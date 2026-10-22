@@ -7,7 +7,9 @@
   [`src/origo_rl_mjlab/baselines.py`](../src/origo_rl_mjlab/baselines.py)
   注册表里 `checkpoint` 字段指向的文件。
 - 这批权重是迁移前仓库的 SOTA 副本（目录前缀 `edu3_*_sota` → `origo_*_sota`），
-  已逐个实测可加载进下表登记的任务并跑出动作。
+  已逐个实测可加载进下表登记的任务并跑出动作。本次 IMU 资产接入后，速度与跟踪
+  两个条目的 `task_id` 改为旧观测变体（`Origo-Flat-No-IMU` /
+  `Origo-Tracking-Full-State`），需重新实测加载。
 - 下方 **log** 列是**来源标注**，指向**迁移前仓库**的 `logs/` 目录（因此保留了
   那里的原始目录名）。本仓库不含 `logs/`，所以 [`scripts/sync_baselines.py`](../scripts/sync_baselines.py)
   对这些条目会打印 `[missing]` 并跳过；该脚本的用处是把**本仓库新训出来的 SOTA**同步成副本。
@@ -18,8 +20,8 @@
 | --- | --- | --- | --- | --- |
 | `origo-getup-progress-sota` | `Origo-GetUp` | 4999 | `origo_getup_progress_sota/model_4999.pt` | `logs/rsl_rl/edu3_nqj13_getup_noamp_progress/2026-09-24_16-11-46_progress_pose_effort_v2_4096x5000_20260924/model_4999.pt` |
 | `origo-amp-walk-sota` | `Origo-AMP-Flat` | 31699 | `origo_amp_walk_sota/model_31699.pt` | `logs/rsl_rl/edu3_nqj13_amp/2026-09-18_17-36-08_expC2_lerp085_resume/model_31699.pt` |
-| `origo-velocity-walk-sota` | `Origo-Flat` | 9999 | `origo_velocity_walk_sota/model_9999.pt` | `logs/rsl_rl/edu3_nqj13_velocity/2026-08-31_03-49-28/model_9999.pt` |
-| `origo-tracking-walk-sota` | `Origo-Tracking` | 7000 | `origo_tracking_walk_sota/model_7000.pt` | `logs/rsl_rl/edu3_nqj13_tracking/2026-08-31_03-18-28/model_7000.pt` |
+| `origo-velocity-walk-sota` | `Origo-Flat-No-IMU` | 9999 | `origo_velocity_walk_sota/model_9999.pt` | `logs/rsl_rl/edu3_nqj13_velocity/2026-08-31_03-49-28/model_9999.pt` |
+| `origo-tracking-walk-sota` | `Origo-Tracking-Full-State` | 7000 | `origo_tracking_walk_sota/model_7000.pt` | `logs/rsl_rl/edu3_nqj13_tracking/2026-08-31_03-18-28/model_7000.pt` |
 
 ## 说明
 
@@ -30,10 +32,11 @@
   模型，完整训练 31699 iter。配方为**风格奖励退火**（lerp=1.0 至 iter 2000，
   2000-2500 线性退至 0.85）——解决早期风格锚定站桩问题。无头评测：
   vx=0.5→0.73、vx=0.8→0.84、vx=0.3→0.60、wz=0.5→0.48，站立安定。
-- **标准速度行走**（`Origo-Flat`）：非 AMP 的 PPO 速度跟踪策略，当前速度任务最优
-  模型，完整训练 9999 iter。
-- **运动模仿跟踪**（`Origo-Tracking`）：BeyondMimic 全身运动跟踪策略，最新一次
-  完整训练（7000 iter），回放使用任务默认动作
+- **标准速度行走**（`Origo-Flat-No-IMU`）：非 AMP 的 PPO 速度跟踪策略，完整训练
+  9999 iter。检查点不含 base 角速度/线速度观测，因此回放到 No-IMU 变体。
+- **运动模仿跟踪**（`Origo-Tracking-Full-State`）：BeyondMimic 全身运动跟踪策略，
+  最新一次完整训练（7000 iter）。检查点使用旧的锚点位置观测，因此回放到
+  Full-State 变体；回放使用任务默认动作
   `src/origo_rl_mjlab/assets/motions/origo/amp_omni/walk.npz`。
 
 ### 未携带的历史文件

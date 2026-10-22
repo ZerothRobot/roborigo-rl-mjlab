@@ -95,11 +95,12 @@ def origo_flat_tracking_env_cfg(
   cfg.rewards["action_rate_l2"].weight = -2e-2
 
   if not has_state_estimation:
+    # Deployable branch: drop the unmeasurable anchor position and base linear
+    # velocity, keep the IMU gyro observation (robot/imu_ang_vel).
     terms = {k: v for k, v in cfg.observations["actor"].terms.items() if k not in ("motion_anchor_pos_b", "base_lin_vel")}
     cfg.observations["actor"] = ObservationGroupCfg(terms=terms, concatenate_terms=True, enable_corruption=True)
   else:
-    # The canonical Origo MJCF has no IMU sensor sites. Use kinematic
-    # tracking observations and omit the generic IMU terms from both groups.
+    # Full-state branch: keep the anchor pose, drop the base velocity terms.
     actor_terms = {k: v for k, v in cfg.observations["actor"].terms.items() if k not in ("base_lin_vel", "base_ang_vel")}
     critic_terms = {k: v for k, v in cfg.observations["critic"].terms.items() if k not in ("base_lin_vel", "base_ang_vel")}
     cfg.observations["actor"] = ObservationGroupCfg(terms=actor_terms, concatenate_terms=True, enable_corruption=True)

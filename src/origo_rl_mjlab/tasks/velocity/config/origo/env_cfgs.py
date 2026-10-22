@@ -17,17 +17,20 @@ from origo_rl_mjlab.assets.robots.origo.origo_constants import ORIGO_ACTION_SCAL
 from origo_rl_mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_cfg
 
 
-def origo_flat_velocity_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Create a simple flat-ground velocity task for the Origo nqj13 robot."""
+def origo_flat_velocity_env_cfg(play: bool = False, use_imu: bool = True) -> ManagerBasedRlEnvCfg:
+  """Create a simple flat-ground velocity task for the Origo nqj13 robot.
+
+  ``use_imu=True`` uses ``robot/imu_ang_vel`` for the actor and
+  ``robot/imu_lin_vel`` for the critic.  ``use_imu=False`` reproduces the old
+  observation set without either base velocity term, for playing checkpoints
+  trained before the IMU asset was added.
+  """
   cfg = make_velocity_env_cfg()
   # The full-body Origo mesh has more simultaneous contacts than the generic
   # velocity defaults; leave enough room for MuJoCo-Warp's contact buffer.
   cfg.sim.nconmax = 128
   cfg.sim.njmax = 512
 
-  # Origo's canonical MJCF has no IMU sites or foot sites. Keep observations
-  # and rewards entirely kinematic/root-data based so the task works directly
-  # with the supplied robot asset.
   cfg.scene.entities = {"robot": get_origo_robot_cfg()}
   cfg.scene.terrain.terrain_type = "plane"
   cfg.scene.terrain.terrain_generator = None
@@ -35,7 +38,15 @@ def origo_flat_velocity_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
   for group_name in ("actor", "critic"):
     terms = cfg.observations[group_name].terms
-    for term_name in ("base_ang_vel", "base_lin_vel", "height_scan", "foot_height", "foot_air_time", "foot_contact", "foot_contact_forces"):
+    removed = ["height_scan", "foot_height", "foot_air_time", "foot_contact", "foot_contact_forces"]
+    if use_imu:
+      # Actor uses the gyro only; the critic may additionally use the
+      # velocimeter as a privileged linear-velocity signal.
+      if group_name == "actor":
+        removed.append("base_lin_vel")
+    else:
+      removed.extend(["base_ang_vel", "base_lin_vel"])
+    for term_name in removed:
       terms.pop(term_name, None)
     cfg.observations[group_name] = ObservationGroupCfg(
       terms=terms,
