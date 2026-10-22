@@ -53,7 +53,11 @@ class AMPLoader:
         self.transition_dt = transition_dt
 
         # resolve name -> index
+        # 默认按整机 body 顺序解析（旧数据 body 维与整机一致）；若 .npz 自带
+        # `body_names`（新数据只导出 amp 子集），则在该文件的 body 顺序内解析。
         all_names_list = list(all_body_names)
+        self._body_names = tuple(body_names)
+        self._anchor_name = anchor_name
         self._body_indexes = [all_names_list.index(n) for n in body_names]
         self._anchor_indexes = all_names_list.index(anchor_name)
         self._num_bodies = len(self._body_indexes)
@@ -108,7 +112,10 @@ class AMPLoader:
             _body_ang_vel_w = torch.tensor(data["body_ang_vel_w"], dtype=torch.float32, device=device)
             
             time_step_total = _dof_pos.shape[0]
-            
+
+            # 每个文件单独解析 body 索引：新数据只导出 amp 子集 body，旧数据为整机 body。
+            body_indexes, anchor_index = self._resolve_indexes(data, motion_name)
+
             # 为当前motion初始化存储
             _body_pos_b = torch.zeros((time_step_total, self._num_bodies, 3), dtype=torch.float32, device=device)
             _body_quat_b = torch.zeros((time_step_total, self._num_bodies, 4), dtype=torch.float32, device=device)
@@ -119,12 +126,12 @@ class AMPLoader:
             # 处理所有帧
             for frame_idx in tqdm(range(time_step_total), desc=f"Preloading AMP data for {motion_name}"):
                 # 获取当前帧的anchor和body数据
-                tgt_anchor_pos_w = _body_pos_w[frame_idx, self._anchor_indexes, :].squeeze().unsqueeze(0).repeat(self._num_bodies, 1)
-                tgt_anchor_quat_w = _body_quat_w[frame_idx, self._anchor_indexes, :].squeeze().unsqueeze(0).repeat(self._num_bodies, 1)
-                tgt_body_pos_w = _body_pos_w[frame_idx, self._body_indexes, :]
-                tgt_body_quat_w = _body_quat_w[frame_idx, self._body_indexes, :]
-                tgt_body_lin_vel_w = _body_lin_vel_w[frame_idx, self._body_indexes, :]
-                tgt_body_ang_vel_w = _body_ang_vel_w[frame_idx, self._body_indexes, :]
+                tgt_anchor_pos_w = _body_pos_w[frame_idx, anchor_index, :].squeeze().unsqueeze(0).repeat(self._num_bodies, 1)
+                tgt_anchor_quat_w = _body_quat_w[frame_idx, anchor_index, :].squeeze().unsqueeze(0).repeat(self._num_bodies, 1)
+                tgt_body_pos_w = _body_pos_w[frame_idx, body_indexes, :]
+                tgt_body_quat_w = _body_quat_w[frame_idx, body_indexes, :]
+                tgt_body_lin_vel_w = _body_lin_vel_w[frame_idx, body_indexes, :]
+                tgt_body_ang_vel_w = _body_ang_vel_w[frame_idx, body_indexes, :]
 
                 # 计算body相对于anchor的位置和姿态 (局部坐标系)
                 tgt_robot_body_pos_b, tgt_robot_body_quat_b = (
@@ -232,6 +239,21 @@ class AMPLoader:
             for i, name in enumerate(self.motion_names):
                 w = "-" if motion_weights is None else f"{motion_weights[i]:g}"
                 print(f"  [{i:2d}] {name:32s} label={motion_labels[i]:8s} weight={w}")
+
+    def _resolve_indexes(self, data, motion_name: str) -> tuple[list[int], int]:
+        """解析单个 motion 文件内的 body 索引。
+
+        数据自带 ``body_names`` 时按该文件的 body 顺序解析（新全向数据只导出
+        amp 子集 body）；否则沿用整机 body 顺序（旧数据与恢复动作数据）。
+        """
+        if "body_names" not in data:
+            return self._body_indexes, self._anchor_indexes
+        file_names = [str(n) for n in data["body_names"]]
+        missing = [n for n in (*self._body_names, self._anchor_name) if n not in file_names]
+        if missing:
+            raise ValueError(f"Motion {motion_name} lacks body names {missing}; file has {file_names}.")
+        body_indexes = [file_names.index(n) for n in self._body_names]
+        return body_indexes, file_names.index(self._anchor_name)
 
     @property
     def label_dim(self) -> int:
