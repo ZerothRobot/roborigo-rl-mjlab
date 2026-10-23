@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from mjlab.rl import RslRlModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
-from .env_cfgs import MOTION_DIR, RECOVERY_DIR, ORIGO_AMP_BODY_NAMES
+from .env_cfgs import MOTION_DIR, MOTION_DIR_UNIFIED, RECOVERY_DIR, ORIGO_AMP_BODY_NAMES
 
 
 @dataclass
@@ -143,15 +143,15 @@ def origo_amp_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
   )
 
 
-# Discovery order across the multi-path loader: amp_omni's 14 clips sorted
-# by name, then amp_recovery's 6 get-up episodes sorted by name.
+# Discovery order across the multi-path loader: the re-exported amp_omni's 14
+# clips sorted by name, then the 8 Origo get-up episodes sorted by name.
 _ORIGO_AMP_LABELS = (
   "run", "run",
   "side", "side", "side", "side",
   "stand",
   "turn", "turn", "turn", "turn", "turn",
   "walk", "walk",
-) + ("getup",) * 6
+) + ("getup",) * 8
 # Weights only differentiate clips *within* a label (label conditioning picks
 # the label per policy transition first), so the get-up episodes keep 1.0.
 _ORIGO_AMP_WEIGHTS = (
@@ -160,7 +160,7 @@ _ORIGO_AMP_WEIGHTS = (
   1.0,  # stand
   0.5, 0.5, 0.5, 0.5, 0.5,  # turn, turn_l, turn_r, turn_rl, turn_trim
   1.0, 1.0,  # walk, walk_moving
-) + (1.0,) * 6
+) + (1.0,) * 8
 
 
 def origo_amp_recovery_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
@@ -209,7 +209,7 @@ def origo_amp_recovery_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
     max_iterations=20000,
     amp_reward_coef=0.4,
     # Discriminator sees locomotion + recovery clips (multi-path loader).
-    amp_motion_files=(str(MOTION_DIR), str(RECOVERY_DIR)),
+    amp_motion_files=(str(MOTION_DIR_UNIFIED), str(RECOVERY_DIR)),
     amp_num_preload_transitions=200000,
     amp_task_reward_lerp=0.85,
     # Same hold as the validated walk-only recipe (2000): locomotion must be

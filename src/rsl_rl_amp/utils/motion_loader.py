@@ -95,6 +95,9 @@ class AMPLoader:
         self._body_ori_b_list = []
         self._body_lin_vel_b_list = []
         self._body_ang_vel_b_list = []
+        # Per-file frame step: walking clips (30/50/100 fps) and Origo get-up
+        # clips (50 fps) may coexist in one multi-path load.
+        self._frame_dt_list = []
         
         # 处理每个motion文件
         for motion_idx, (motion_name, motion_path) in enumerate(zip(motion_names, motion_files)):
@@ -103,6 +106,10 @@ class AMPLoader:
             
             if motion_idx == 0:
                 self.fps = data["fps"]
+            file_fps = float(np.asarray(data["fps"]).reshape(-1)[0])
+            if not np.isfinite(file_fps) or file_fps <= 0.0:
+                raise ValueError(f"Motion {motion_name} has invalid fps={file_fps}")
+            self._frame_dt_list.append(1.0 / file_fps)
             
             _dof_pos = torch.tensor(data["joint_pos"], dtype=torch.float32, device=device)
             _dof_vel = torch.tensor(data["joint_vel"], dtype=torch.float32, device=device)
@@ -181,8 +188,8 @@ class AMPLoader:
         self._body_lin_vel_b = self._body_lin_vel_b_list[0]
         self._body_ang_vel_b = self._body_ang_vel_b_list[0]
 
-        # Frame step shared by all files (first file's fps, as before).
-        self._frame_dt = 1.0 / float(np.asarray(self.fps).reshape(-1)[0])
+        # Frame step of the first file, kept for the default-motion API.
+        self._frame_dt = self._frame_dt_list[0]
         # Expert transition interval: continuous-time sampling aligns each
         # (s, s') pair to the policy step even when the dataset fps differs
         # (DroidUpE1 recipe: interpolate to dt=0.02s instead of feeding raw
@@ -238,7 +245,11 @@ class AMPLoader:
             print("AMP motion table (discovery order):")
             for i, name in enumerate(self.motion_names):
                 w = "-" if motion_weights is None else f"{motion_weights[i]:g}"
-                print(f"  [{i:2d}] {name:32s} label={motion_labels[i]:8s} weight={w}")
+                fps = 1.0 / self._frame_dt_list[i]
+                print(
+                    f"  [{i:2d}] {name:32s} label={motion_labels[i]:8s} "
+                    f"weight={w} fps={fps:g}"
+                )
 
     def _resolve_indexes(self, data, motion_name: str) -> tuple[list[int], int]:
         """解析单个 motion 文件内的 body 索引。
@@ -280,7 +291,8 @@ class AMPLoader:
             self._body_ang_vel_b_list[motion_idx],
         )
         num_frames = features[0].shape[0]
-        frame_position = torch.clamp(times / self._frame_dt, min=0.0, max=float(num_frames - 1))
+        frame_dt = self._frame_dt_list[motion_idx]
+        frame_position = torch.clamp(times / frame_dt, min=0.0, max=float(num_frames - 1))
         low = torch.floor(frame_position).long()
         high = torch.clamp(low + 1, max=num_frames - 1)
         blend = (frame_position - low).reshape(-1, 1, 1)
@@ -292,7 +304,8 @@ class AMPLoader:
     def _sample_times(self, motion_idx: int, batch_size: int) -> torch.Tensor:
         """Random start times leaving room for a full transition_dt span."""
         num_frames = self._body_pos_b_list[motion_idx].shape[0]
-        available = max((num_frames - 1) * self._frame_dt - self.transition_dt, 0.0)
+        frame_dt = self._frame_dt_list[motion_idx]
+        available = max((num_frames - 1) * frame_dt - self.transition_dt, 0.0)
         return torch.rand(batch_size, device=self.device) * available
 
     def _sample_label_motion_ids(self, label_ids: torch.Tensor) -> torch.Tensor:

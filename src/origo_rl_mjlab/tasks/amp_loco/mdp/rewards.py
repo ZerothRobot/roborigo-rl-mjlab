@@ -96,7 +96,11 @@ def getup_progress(
 def getup_supported(env: ManagerBasedRlEnv) -> torch.Tensor:
   """Reward the supported hold that permits the transition to locomotion."""
   tm = env.termination_manager
-  return (tm._supported & (tm.recovery_engaged | tm._just_recovered)).float()
+  supported = getattr(tm, "_supported", None)
+  engaged = getattr(tm, "recovery_engaged", None)
+  if supported is None or engaged is None:
+    return torch.zeros(env.num_envs, device=env.device)
+  return (supported & (engaged | tm._just_recovered)).float()
 
 
 def track_anchor_linear_velocity(

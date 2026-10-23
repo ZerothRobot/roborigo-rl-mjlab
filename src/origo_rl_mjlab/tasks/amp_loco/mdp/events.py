@@ -42,6 +42,7 @@ class MotionResetManager:
         motion_dir: str,
         recovery_dir: str | None = None,
         reset_frame_max_speed: float | None = None,
+        recovery_frame_max_height: float | None = None,
     ) -> None:
         if motion_dir in self.walk_run_frames:
             return
@@ -63,8 +64,7 @@ class MotionResetManager:
         # survive being spawned mid-stride at 2 m/s (base_height kills it within
         # a few steps and locomotion never emerges). Restricting normal envs to
         # near-static frames reproduces the validated reset_base-like initial
-        # regime. Recovery frames are NOT filtered — fallen states are exactly
-        # what delay envs should spawn from.
+        # regime. Recovery frames are filtered separately by root height.
         if reset_frame_max_speed is not None:
             frames = self.walk_run_frames[motion_dir]
             speed = torch.linalg.vector_norm(frames["root_lin_vel"], dim=-1)
@@ -81,6 +81,17 @@ class MotionResetManager:
             self.recovery_frames[motion_dir] = self._concat_frames(loader.motion_data_recovery)
             recovery_count = self.recovery_frames[motion_dir]["root_pos"].shape[0]
             print(f"[MotionResetManager] Loaded {len(loader.motion_data_recovery)} recovery clips, {recovery_count} frames from {recovery_dir}")
+            if recovery_frame_max_height is not None:
+                frames = self.recovery_frames[motion_dir]
+                keep = frames["root_pos"][:, 2] < recovery_frame_max_height
+                if keep.any():
+                    self.recovery_frames[motion_dir] = {k: v[keep] for k, v in frames.items()}
+                kept = int(keep.sum())
+                print(
+                    f"[MotionResetManager] Recovery height filter "
+                    f"<{recovery_frame_max_height} m: kept {kept}/{recovery_count} "
+                    f"reset frames"
+                )
 
     # ------------------------------------------------------------------
     # Reset
@@ -329,6 +340,7 @@ def init_motion_loader(
     reset_frame_max_speed: float | None = None,
     delay_warmup_env_steps: int = 0,
     recovery_motion_penalty_scale: float = 0.0,
+    recovery_frame_max_height: float | None = None,
 ) -> None:
     """Startup event: load motion data and optionally install delayed termination."""
     MotionResetManager.get().init(
@@ -336,6 +348,7 @@ def init_motion_loader(
         motion_dir=motion_dir,
         recovery_dir=recovery_dir,
         reset_frame_max_speed=reset_frame_max_speed,
+        recovery_frame_max_height=recovery_frame_max_height,
     )
 
     # Install DelayedTerminationManager if requested.

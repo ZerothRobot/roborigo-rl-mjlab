@@ -21,10 +21,12 @@ from origo_rl_mjlab.tasks.amp_loco.amp_env_cfg import make_amp_env_cfg
 
 # Omnidirectional AMP expert data (stand / walk / run / side / turn).
 MOTION_DIR = SRC_PATH / "assets" / "motions" / "origo" / "amp_omni"
-# Fall-and-get-up expert data, one npz per fall->getup->stand episode. Kept
-# separate from MOTION_DIR so the reset-side loader (non-recursive) never
-# samples get-up frames for walk-mode resets.
-RECOVERY_DIR = SRC_PATH / "assets" / "motions" / "origo" / "amp_recovery"
+# 2026-10-23 re-export of the same 14 clips through the current Origo retarget
+# pipeline (full-body ground / self-collision / hand support constraints).
+MOTION_DIR_UNIFIED = SRC_PATH / "assets" / "motions" / "origo" / "amp_omni_20261023"
+# Fall-and-get-up expert data. Origo-native clips only; the six Edu3 clips that
+# previously lived here are archived under assets/motions/edu3_legacy/.
+RECOVERY_DIR = SRC_PATH / "assets" / "motions" / "origo" / "amp_recovery_origo_20261023"
 ORIGO_AMP_TRAIN_NUM_ENVS = 4096
 ORIGO_AMP_PLAY_NUM_ENVS = 1
 
@@ -124,7 +126,7 @@ def origo_amp_recovery_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     func=mdp.init_motion_loader,
     mode="startup",
     params={
-      "motion_dir": str(MOTION_DIR),
+      "motion_dir": str(MOTION_DIR_UNIFIED),
       "recovery_dir": str(RECOVERY_DIR),
       "delay_reset_env_ratio": 0.4,
       # 500 steps (10 s @ 50 Hz): the slowest expert get-up (fallAndGetUp_6,
@@ -145,13 +147,17 @@ def origo_amp_recovery_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       # rl_cfg, so get-up learning begins exactly when the style signal does.
       "delay_warmup_env_steps": 2000 * 24,
       "recovery_motion_penalty_scale": 0.0,
+      # Origo get-up clips start from a fall and end standing. Sampling the
+      # final standing tail as a recovery reset teaches nothing, so keep only
+      # frames below the standing root height (Origo home root z ~= 0.36 m).
+      "recovery_frame_max_height": 0.30,
     },
   )
   cfg.events["reset_from_motion"] = EventTermCfg(
     func=mdp.reset_from_motion_data,
     mode="reset",
     params={
-      "motion_dir": str(MOTION_DIR),
+      "motion_dir": str(MOTION_DIR_UNIFIED),
       "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)),
     },
   )

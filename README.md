@@ -123,6 +123,8 @@ origo-rl-mjlab/
 ├── scripts/
 │   ├── train.py            # 训练入口（含 --init-checkpoint 仅权重热启动）
 │   ├── play.py             # 回放 / Viser 可视化（含 --list-baselines / --baseline）
+│   ├── eval_amp_recovery.py # 起身成功率 / 行走跟踪评测
+│   ├── validate_amp_motion.py # AMP npz 元数据、帧率、关节限位与数值校验
 │   ├── sync_baselines.py   # 把 logs/ 里新训出的 SOTA 同步成 baselines/ 副本
 │   └── list_envs.py        # 列出任务
 └── src/
@@ -132,7 +134,9 @@ origo-rl-mjlab/
         ├── baselines.py    # SOTA 检查点注册表（1 条，见下）
         ├── assets/
         │   ├── robots/origo/   # origo_constants.py + mjcf/origo.xml + meshes/*.STL
-        │   └── motions/origo/  # amp_omni(14) + amp_recovery(6) 参考动作 npz
+        │   └── motions/origo/  # amp_omni(14, walk SOTA) + amp_omni_20261023(14)
+        │                       # + amp_recovery_origo_20261023(8)
+        │                       # + ../edu3_legacy/amp_recovery(6, 已归档不加载)
         └── tasks/
             ├── velocity/config/origo/    # Origo-Flat
             ├── tracking/config/origo/    # Origo-Tracking（含 No-State-Estimation）
@@ -241,6 +245,40 @@ site，脚底相关观测与奖励继续不启用。
 `log_path` 指向本仓库 `logs/` 内产生该检查点的训练目录，
 `scripts/sync_baselines.py` 可据此重新复制副本（源文件缺失时报 `[missing]` 并跳过）。
 
+### AMP 参考数据与混合帧率
+
+`assets/motions/origo/` 下同时保留三组数据，用途不同：
+
+| 目录 | 内容 | 用途 |
+|---|---|---|
+| `amp_omni/` | 2026-10-16 的 14 段 Origo 重定向数据 | 现有 `Origo-AMP-Flat` SOTA 的回放与 A/B；帧率为源数据帧率（30/50/100 Hz），不再是新训练的数据源 |
+| `amp_omni_20261023/` | 同一批 14 段经当前 Origo 重定向管线（全身地面／自碰撞／手部支撑约束）重导出，保留源帧率 | `Origo-AMP-Flat-Recovery` 的行走数据 |
+| `amp_recovery_origo_20261023/` | 本轮 2575 帧 Origo 跌倒自起序列切成的 8 段 fall→getup，50 Hz | `Origo-AMP-Flat-Recovery` 的恢复数据 |
+| `../edu3_legacy/amp_recovery/` | 6 段 Edu3 恢复数据，与 Edu3 仓库同名文件字节一致 | 仅归档，不参与训练 |
+
+`AMPLoader` 现按每个 npz 自带的 `fps` 分别计算帧步长，允许 30/50/100 Hz 行走与
+50 Hz 恢复数据混合；`amp_transition_dt` 固定为 0.02 s，按连续时间插值到策略步长。
+`amp_motion_labels`／`amp_motion_weights` 与文件发现顺序一致，恢复任务为 14 段行走 +
+8 段 getup。恢复 reset 额外按根高 < 0.30 m 过滤，避免从片段末尾的站立帧开始“恢复”。
+
+旧 `amp_omni` 的行走数据存在帧率标注问题：源帧（50/60/100 Hz）被统一写成 `fps=30`，
+而帧数未重采样；新训练应使用 `amp_omni_20261023`，旧目录仅为 SOTA 回放保留。
+
+训练前先跑数据校验；缺少 `joint_names`／`body_names`、关节超限或 `joint_vel` 与
+`gradient(joint_pos, 1/fps)` 不一致都会失败：
+
+```bash
+python scripts/validate_amp_motion.py \
+  src/origo_rl_mjlab/assets/motions/origo/amp_omni_20261023 \
+  src/origo_rl_mjlab/assets/motions/origo/amp_recovery_origo_20261023
+python scripts/eval_amp_recovery.py \
+  --checkpoint-file logs/rsl_rl/origo_amp_recovery/<run>/model_3000.pt \
+  --mode recovery --num-envs 64 --max-steps 500
+python scripts/eval_amp_recovery.py \
+  --checkpoint-file logs/rsl_rl/origo_amp_recovery/<run>/model_3000.pt \
+  --mode tracking --num-envs 64 --max-steps 500
+```
+
 ### 不声明 `mjlab.tasks` 入口点
 
 任务通过 `scripts/*.py` 里的显式导入注册，而不是 `pyproject.toml` 的
@@ -272,6 +310,13 @@ AMP 在上游 `rsl-rl-lib` 任何版本中都不存在，因此本仓库携带�
 - [x] 关节顺序导入期自检
 - [x] 迁移后逐任务冒烟（6 个任务）
 - [x] 效果展示线：1 个 SOTA 检查点（现行力矩下的 AMP 全向行走）+ 注册表 + `baselines/README.md` + `sync_baselines.py`
+- [x] **恢复数据来源修复**：`amp_recovery` 的 6 段确认是 Edu3 数据拷贝，已归档到
+      `assets/motions/edu3_legacy/amp_recovery/`；新增 8 段 Origo 跌倒自起数据
+      `amp_recovery_origo_20261023/`（50 Hz，2575 帧序列切分）
+- [x] **AMPLoader 混合帧率**：按每个 npz 的 `fps` 计算帧步长；新增 14 段
+      `amp_omni_20261023/`（当前重定向管线重导出，保留源帧率）与恢复 reset 根高过滤
+- [ ] **统一 AMP 训练与评测**：`Origo-AMP-Flat-Recovery` smoke test 通过后，
+      以 4096 环境 × 20000 轮训练（每 500 轮保存），评测起身成功率与行走跟踪
 - [ ] 机器人资产接入显式声明所依据的 `origo-description` 版本
 - [ ] 迁移验收对拍：观测维度 / 奖励项 / 首轮指标与迁移来源一致（一次性验收，不做常态检查）
 - [x] MJCF 接入 `imu` site 与 `imu_ang_vel` / `imu_lin_vel` / `imu_lin_acc`
