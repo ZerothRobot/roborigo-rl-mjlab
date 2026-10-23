@@ -102,7 +102,7 @@ python scripts/play.py Origo-Tracking --agent zero      # 只看参考动作
 
 # 效果展示线：列出 / 直接播放 SOTA
 python scripts/play.py --list-baselines
-python scripts/play.py --baseline origo-velocity-walk-sota --viewer viser
+python scripts/play.py --baseline origo-amp-walk-sota --viewer viser
 
 # 任务参数总览
 python scripts/train.py Origo-Flat --help
@@ -119,7 +119,7 @@ python scripts/train.py Origo-Flat --help
 origo-rl-mjlab/
 ├── pyproject.toml
 ├── README.md
-├── baselines/                # 效果展示线：SOTA 检查点副本（4 个）+ 清单 README
+├── baselines/                # 效果展示线：SOTA 检查点副本（1 个）+ 清单 README
 ├── scripts/
 │   ├── train.py            # 训练入口（含 --init-checkpoint 仅权重热启动）
 │   ├── play.py             # 回放 / Viser 可视化（含 --list-baselines / --baseline）
@@ -129,7 +129,7 @@ origo-rl-mjlab/
     ├── rsl_rl_amp/         # AMP 专用隔离运行器（自 rsl_rl 2.3.1 血统，逐字保留）
     └── origo_rl_mjlab/
         ├── __init__.py     # SRC_PATH
-        ├── baselines.py    # SOTA 检查点注册表（4 条，见下）
+        ├── baselines.py    # SOTA 检查点注册表（1 条，见下）
         ├── assets/
         │   ├── robots/origo/   # origo_constants.py + mjcf/origo.xml + meshes/*.STL
         │   └── motions/origo/  # amp_omni(14) + amp_recovery(6) 参考动作 npz
@@ -221,29 +221,25 @@ site，脚底相关观测与奖励继续不启用。
 
 ### 效果展示线（`baselines/` + `baselines.py`）
 
-迁移前仓库的 SOTA 检查点随本次迁移一并携带（目录前缀 `edu3_*_sota` →
-`origo_*_sota`），并在 `src/origo_rl_mjlab/baselines.py` 登记，供
+`src/origo_rl_mjlab/baselines.py` 登记当前 SOTA 检查点，供
 `scripts/play.py --list-baselines` / `--baseline <key>` 与 Viser 的 Baselines 面板
-直接播放：
+直接播放。当前只登记 1 条：
 
 | key | 任务 | iter | 模型副本 |
 |---|---|---|---|
-| `origo-getup-progress-sota` | `Origo-GetUp` | 4999 | `baselines/origo_getup_progress_sota/model_4999.pt` |
-| `origo-amp-walk-sota` | `Origo-AMP-Flat` | 31699 | `baselines/origo_amp_walk_sota/model_31699.pt` |
-| `origo-velocity-walk-sota` | `Origo-Flat-No-IMU` | 9999 | `baselines/origo_velocity_walk_sota/model_9999.pt` |
-| `origo-tracking-walk-sota` | `Origo-Tracking-Full-State` | 7000 | `baselines/origo_tracking_walk_sota/model_7000.pt` |
+| `origo-amp-walk-sota` | `Origo-AMP-Flat` | 18000 | `baselines/origo_amp_walk_sota/model_18000.pt` |
 
-四个条目此前均已实测；本次 IMU 资产接入后，速度与跟踪两个条目的 `task_id` 改为
-旧观测变体（`Origo-Flat-No-IMU` / `Origo-Tracking-Full-State`），需重新确认加载。
-清单与各模型的评测结论见 [`baselines/README.md`](baselines/README.md)。
+该检查点来自 2026-10-22 的 4096 环境、20000 轮 AMP 全向行走训练，按现行执行器
+参数（腿 25 N·m、髋侧摆/偏航与躯干 10 N·m、踝 10 N·m）训练。候选取自
+14000–19999 轮，按固定协议（128 环境 × 2500 步、确定性策略、关闭观测噪声）评测，
+先比摔倒次数再比跟踪误差，选定 18000 轮：线速度误差 0.232 m/s、偏航误差
+0.436 rad/s、32 万环境步 1 次摔倒。
 
-两点说明：
+基线只登记在当前执行器参数下训练的检查点，因此其跟踪误差与稳定性结论可直接
+与当前仿真、实机对照。评测结论与选择规则详见 [`baselines/README.md`](baselines/README.md)。
 
-- **`log_path` 是来源标注**，指向的是**迁移前仓库**的 `logs/`（因此保留了那里的
-  原始目录名）。本仓库不含 `logs/`，所以 `scripts/sync_baselines.py` 对这些条目
-  找不到源文件 —— 该脚本只对"在本仓库新训出来并登记了 `log_path` 的 SOTA"有意义。
-- 另有 2 个历史文件**未携带**：`model_8800.pt`（AMP，actor 观测 276 维，与当前
-  360 维布局结构不兼容）、`model_15500.pt`（dance，对应任务未注册且动作文件缺失）。
+`log_path` 指向本仓库 `logs/` 内产生该检查点的训练目录，
+`scripts/sync_baselines.py` 可据此重新复制副本（源文件缺失时报 `[missing]` 并跳过）。
 
 ### 不声明 `mjlab.tasks` 入口点
 
@@ -275,8 +271,7 @@ AMP 在上游 `rsl-rl-lib` 任何版本中都不存在，因此本仓库携带�
 - [x] 机器人资产本地副本（MJCF + mesh，取自 `origo-description` 权威资产）
 - [x] 关节顺序导入期自检
 - [x] 迁移后逐任务冒烟（6 个任务）
-- [x] 效果展示线：4 个 SOTA 检查点 + 注册表 + `baselines/README.md` + `sync_baselines.py`
-- [ ] 重新实测 `Origo-Flat-No-IMU` / `Origo-Tracking-Full-State` 的基线加载
+- [x] 效果展示线：1 个 SOTA 检查点（现行力矩下的 AMP 全向行走）+ 注册表 + `baselines/README.md` + `sync_baselines.py`
 - [ ] 机器人资产接入显式声明所依据的 `origo-description` 版本
 - [ ] 迁移验收对拍：观测维度 / 奖励项 / 首轮指标与迁移来源一致（一次性验收，不做常态检查）
 - [x] MJCF 接入 `imu` site 与 `imu_ang_vel` / `imu_lin_vel` / `imu_lin_acc`

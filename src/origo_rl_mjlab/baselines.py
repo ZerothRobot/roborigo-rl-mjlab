@@ -137,78 +137,32 @@ def sync_baselines(
 # ---------------------------------------------------------------------------
 # Origo SOTA 检查点（效果展示线）。
 #
-# 这批权重是迁移前仓库的 SOTA 副本，随本次迁移一并携带（目录前缀 edu3_*_sota
-# → origo_*_sota），并已逐个实测：能加载进下方登记的任务并跑出动作。
+# 当前仅登记 1 条：平地全向 AMP 行走（Origo-AMP-Flat）。它按现行执行器参数训练
+# （腿 25 N·m、髋侧摆/偏航与躯干 10 N·m、踝 10 N·m，取值来自 origo-description），
+# 因此其评测结论与当前仿真、实机力矩一致。
 #
-# 关于 ``log_path``：它标注的是**迁移前仓库**里产生该检查点的日志相对路径
-# （因此字符串保留那里的原始目录名）。本仓库不含 ``logs/``，所以对这几个条目
-# ``sync_baselines()`` 找不到源文件 —— 它只对"本仓库新训出来的 SOTA"有意义。
+# 选择规则：候选取自 2026-10-22_22-26-49_amp_flat_4096x20000 的 14000-19999 轮，
+# 固定协议评测（128 环境 × 2500 步、确定性策略、关闭观测噪声），先比摔倒次数、
+# 再比跟踪误差；18000 轮在候选中摔倒最少，跟踪误差与最低者相差在噪声内。
 #
-# 未携带的两个历史文件：
-#   * ``model_8800.pt``（AMP）：其 actor 观测为 276 维，与当前 AMP 任务的
-#     360 维布局结构不兼容，加载会报 size mismatch。
-#   * ``model_15500.pt``（dance）：其对应任务未注册，且所要求的
-#     ``dance1_subject2.npz`` 动作文件不存在。
+# 只登记在当前执行器参数下训练的检查点，保证基线结论与当前仿真、实机力矩一致。
 # ---------------------------------------------------------------------------
 
 register_baseline(Baseline(
-  key="origo-getup-progress-sota",
-  title="Origo SOTA: 渐进式倒地自起 (Origo-GetUp)",
-  task_id="Origo-GetUp",
-  checkpoint="baselines/origo_getup_progress_sota/model_4999.pt",
-  iteration=4999,
-  log_path=(
-    "logs/rsl_rl/edu3_nqj13_getup_noamp_progress/"
-    "2026-09-24_16-11-46_progress_pose_effort_v2_4096x5000_20260924/"
-    "model_4999.pt"
-  ),
-  description=(
-    "4096 环境训练至 5000 iter 的渐进式倒地自起策略；固定种子 128 环境评估"
-    "严格起身成功率 128/128，中位起身时间 0.62 s，默认站姿关节 RMSE 0.045 rad。"
-  ),
-))
-
-register_baseline(Baseline(
   key="origo-amp-walk-sota",
-  title="Origo SOTA: AMP 行走 (Origo-AMP-Flat)",
+  title="Origo SOTA: AMP 全向行走 (Origo-AMP-Flat)",
   task_id="Origo-AMP-Flat",
-  checkpoint="baselines/origo_amp_walk_sota/model_31699.pt",
-  iteration=31699,
+  checkpoint="baselines/origo_amp_walk_sota/model_18000.pt",
+  iteration=18000,
   log_path=(
-    "logs/rsl_rl/edu3_nqj13_amp/2026-09-18_17-36-08_expC2_lerp085_resume/"
-    "model_31699.pt"
+    "logs/rsl_rl/origo_amp/2026-10-22_22-26-49_amp_flat_4096x20000/"
+    "model_18000.pt"
   ),
   description=(
-    "AMP 速度跟踪行走策略，当前 AMP 任务最优模型。配方：风格奖励退火"
-    "（lerp=1.0 至 iter2000，2000-2500 线性退至 0.85），完整训练 31699 iter。"
-    "无头评测：vx=0.5→0.73、vx=0.8→0.84、wz=0.5→0.48 跟踪，站立安定。"
-  ),
-))
-
-register_baseline(Baseline(
-  key="origo-velocity-walk-sota",
-  title="Origo SOTA: 标准速度行走 (Origo-Flat-No-IMU)",
-  task_id="Origo-Flat-No-IMU",
-  checkpoint="baselines/origo_velocity_walk_sota/model_9999.pt",
-  iteration=9999,
-  log_path="logs/rsl_rl/edu3_nqj13_velocity/2026-08-31_03-49-28/model_9999.pt",
-  description=(
-    "标准 PPO 速度跟踪策略（非 AMP），完整训练 9999 iter。"
-    "该检查点不含 base 角速度/线速度观测，回放需用 No-IMU 变体。"
-  ),
-))
-
-register_baseline(Baseline(
-  key="origo-tracking-walk-sota",
-  title="Origo SOTA: 运动模仿跟踪 (Origo-Tracking-Full-State)",
-  task_id="Origo-Tracking-Full-State",
-  checkpoint="baselines/origo_tracking_walk_sota/model_7000.pt",
-  iteration=7000,
-  log_path="logs/rsl_rl/edu3_nqj13_tracking/2026-08-31_03-18-28/model_7000.pt",
-  description=(
-    "BeyondMimic 全身运动跟踪策略，最新一次完整训练（7000 iter）。"
-    "该检查点使用旧的锚点位置观测，回放需用 Full-State 变体；"
-    "回放使用任务默认动作 amp_omni/walk.npz。"
+    "现行执行器参数下的平地全向 AMP 策略：4096 环境、20000 轮、每 500 轮保存。"
+    "固定协议评测（128 环境 × 2500 步、确定性策略、关闭观测噪声）：线速度误差"
+    "0.232 m/s、偏航误差 0.436 rad/s、32 万环境步 1 次摔倒；高速与大幅转向的"
+    "欠跟踪源于腿/踝力矩饱和。"
   ),
 ))
 

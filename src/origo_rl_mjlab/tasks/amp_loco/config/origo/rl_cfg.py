@@ -50,7 +50,7 @@ class RslRlAmpRunnerCfg(RslRlOnPolicyRunnerCfg):
   amp_use_labels: bool = True
   # Explicit label vocabulary. Empty = AMPLoader default (currently 6 names,
   # including "getup"). The walk-only flat task pins the legacy 5-name
-  # vocabulary so model_31699-era checkpoints (discriminator built with
+  # vocabulary so older walk-only checkpoints (discriminator built with
   # label_dim=5) keep loading under this task; the recovery task uses the
   # default 6-name vocabulary.
   amp_label_names: tuple[str, ...] = ()

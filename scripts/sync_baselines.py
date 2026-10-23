@@ -3,8 +3,8 @@
 读取 ``origo_rl_mjlab/baselines.py`` 的注册表，把每条记录 ``log_path`` 指向的检查点
 复制到 ``baselines/<key>/``。默认幂等：目标已存在就跳过，除非 ``--overwrite``。
 
-随迁移携带的 SOTA 权重，其 ``log_path`` 标注的是迁移前仓库的日志路径，本仓库没有那些
-文件，这类条目会以 ``[missing]`` 报告并跳过；``--strict`` 可改为直接报错。
+``log_path`` 指向本仓库 ``logs/`` 内的检查点时可直接复制；源文件缺失（例如检查点已随
+日志清理删除）的条目以 ``[missing]`` 报告并跳过，``--strict`` 可改为直接报错。
 
 Usage:
   conda activate origo_mjlab
