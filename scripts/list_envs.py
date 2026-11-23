@@ -5,7 +5,7 @@ from prettytable import PrettyTable
 
 import mjlab
 import mjlab.tasks  # noqa: F401
-import origo_rl_mjlab.tasks
+import roborigo_rl_mjlab.tasks
 from mjlab.tasks.registry import list_tasks
 
 

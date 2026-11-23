@@ -3,14 +3,14 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "origo-rl-mjlab"
+name = "roborigo-rl-mjlab"
 version = "0.1.0"
-description = "Origo 强化学习训练任务（mjlab 1.2.0 + MuJoCo-Warp）"
+description = "RoboRigo 强化学习训练任务（mjlab 1.2.0 + MuJoCo-Warp）"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
-authors = [{ name = "The Origo Project" }]
-keywords = ["reinforcement-learning", "humanoid", "mjlab", "mujoco", "origo"]
+authors = [{ name = "The RoboRigo Project" }]
+keywords = ["reinforcement-learning", "humanoid", "mjlab", "mujoco", "roborigo"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -25,14 +25,14 @@ dependencies = [
   "mujoco-warp==3.5.0",
   "warp-lang==1.12.1",
   "scipy>=1.16.0",
-  "origo-description",
+  "roborigo-description",
 ]
 
 [tool.uv.sources]
-origo-description = { path = "../origo-description", editable = true }
+roborigo-description = { path = "../roborigo-description", editable = true }
 
 # 注：**不**声明 mjlab.tasks 入口点。任务通过 scripts/train.py（及 play/list_envs）
-# 里显式的 `import origo_rl_mjlab.tasks` 注册，与源仓库的做法一致。
+# 里显式的 `import roborigo_rl_mjlab.tasks` 注册，与源仓库的做法一致。
 # 若改用入口点，`import mjlab` 会在 mjlab 自身 __init__ 期间反向导入本包的任务包，
 # 与"任务包需要本包资产模块已完成初始化"形成导入顺序耦合。
 
@@ -41,11 +41,11 @@ package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["origo_rl_mjlab*", "rsl_rl_amp*"]
+include = ["roborigo_rl_mjlab*", "rsl_rl_amp*"]
 
 [tool.setuptools.package-data]
-origo_rl_mjlab = [
-  "assets/robots/origo/mjcf/*.xml",
-  "assets/robots/origo/meshes/*.STL",
-  "assets/motions/origo/**/*.npz",
+roborigo_rl_mjlab = [
+  "assets/robots/roborigo/mjcf/*.xml",
+  "assets/robots/roborigo/meshes/*.STL",
+  "assets/motions/roborigo/**/*.npz",
 ]

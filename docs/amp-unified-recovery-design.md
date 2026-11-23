@@ -2,21 +2,21 @@
 
 ## 目标
 
-在 `Origo-AMP-Flat-Recovery` 上实现"全向行走 + 跌倒自起"统一 AMP 策略。首轮目标是让
-恢复分支使用正确的 Origo 数据，排除此前统一策略失败的数据来源问题；算法框架、奖励与
+在 `RoboRigo-AMP-Flat-Recovery` 上实现"全向行走 + 跌倒自起"统一 AMP 策略。首轮目标是让
+恢复分支使用正确的 RoboRigo 数据，排除此前统一策略失败的数据来源问题；算法框架、奖励与
 延迟 reset 配方沿用现有实现，不重写 AMP。
 
 ## 数据审计结论
 
 | 数据 | 结论 |
 |---|---|
-| 旧 `amp_recovery/fallAndGetUp_1..6.npz` | 与 `/home/zero/Edu3/rl_mjlab/.../amp_recovery/` 同名文件 **MD5 完全一致**，是 Edu3 机器人数据；根高约 0.50–0.51 m，Origo 站立根高约 0.36–0.39 m |
-| 旧 `amp_omni/*.npz` | 由 `origo-retarget` 的 `walk_origo.csv` 等导出（帧数/关节/机体逐项一致）；但 CSV 生成于 2026-10-16，早于本轮全身约束，且源帧（50/60/100 Hz）被统一标成 `fps=30` 而未重采样 |
-| 新跌倒自起 | `amp_fallAndGetUp1_subject1_from_g1_optimized_origo.csv`，2575 帧、50 Hz、21 关节、28 列；含约 8 个 fall→getup 周期 |
+| 旧 `amp_recovery/fallAndGetUp_1..6.npz` | 与 `/home/zero/Edu3/rl_mjlab/.../amp_recovery/` 同名文件 **MD5 完全一致**，是 Edu3 机器人数据；根高约 0.50–0.51 m，RoboRigo 站立根高约 0.36–0.39 m |
+| 旧 `amp_omni/*.npz` | 由 `roborigo-retarget` 的 `walk_roborigo.csv` 等导出（帧数/关节/机体逐项一致）；但 CSV 生成于 2026-10-16，早于本轮全身约束，且源帧（50/60/100 Hz）被统一标成 `fps=30` 而未重采样 |
+| 新跌倒自起 | `amp_fallAndGetUp1_subject1_from_g1_optimized_roborigo.csv`，2575 帧、50 Hz、21 关节、28 列；含约 8 个 fall→getup 周期 |
 
 ### 行走数据重导出效果
 
-同一批 E1 源动作经当前 Origo 重定向管线重导出后，可视网格对地穿透：
+同一批 E1 源动作经当前 RoboRigo 重定向管线重导出后，可视网格对地穿透：
 
 | 片段 | 旧最大穿透 | 旧 >5 mm 帧 | 新最大穿透 | 新 >5 mm 帧 |
 |---|---:|---:|---:|---:|
@@ -37,14 +37,14 @@
 
 ```text
 assets/motions/
-├── origo/
+├── roborigo/
 │   ├── amp_omni/                       # 旧 14 段，仅 SOTA 回放/A-B
 │   ├── amp_omni_20261023/              # 新 14 段，源帧率 50/100 Hz
-│   └── amp_recovery_origo_20261023/    # 新 8 段，50 Hz
+│   └── amp_recovery_roborigo_20261023/    # 新 8 段，50 Hz
 └── edu3_legacy/amp_recovery/           # 旧 6 段 Edu3，仅归档
 ```
 
-新恢复片段由 `origo-retarget/tools/export_amp_motion.py` 按根高切分：
+新恢复片段由 `roborigo-retarget/tools/export_amp_motion.py` 按根高切分：
 
 - 站立阈值 0.30 m，合并间隔 30 帧，最短片段 60 帧；
 - 每个片段从上一段站立结束（跌倒开始）到当前站立结束；
@@ -54,7 +54,7 @@ assets/motions/
 
 1. `AMPLoader` 为每个 npz 保存 `frame_dt = 1/fps`，`_interp_frames` 与 `_sample_times`
    使用该文件的帧步长；`amp_transition_dt=0.02` 保持连续时间插值。
-2. `amp_motion_files=(amp_omni_20261023, amp_recovery_origo_20261023)`；
+2. `amp_motion_files=(amp_omni_20261023, amp_recovery_roborigo_20261023)`；
    `amp_motion_labels`/`amp_motion_weights` 为 14 段行走 + 8 段 getup。
 3. `MotionResetManager` 新增 `recovery_frame_max_height`；恢复 reset 只使用根高
    < 0.30 m 的帧，避免从片段末尾站立帧开始。
@@ -78,9 +78,9 @@ assets/motions/
 
 | 项目 | 值 |
 |---|---|
-| 命令 | `python scripts/train.py Origo-AMP-Flat-Recovery --env.scene.num-envs 4096 --agent.max-iterations 20000 --agent.save-interval 500 --gpu-ids '[0]'` |
+| 命令 | `python scripts/train.py RoboRigo-AMP-Flat-Recovery --env.scene.num-envs 4096 --agent.max-iterations 20000 --agent.save-interval 500 --gpu-ids '[0]'` |
 | 日志 | `logs/amp_recovery_4096x20000.log` |
-| 运行目录 | `logs/rsl_rl/origo_amp_recovery/2026-10-23_12-49-30/` |
+| 运行目录 | `logs/rsl_rl/roborigo_amp_recovery/2026-10-23_12-49-30/` |
 | smoke | 4 环境 × 1 轮通过；14 段行走 + 8 段恢复加载正常 |
 | 预计耗时 | 约 18 h（按 3.2 s/iteration，4096 环境） |
 

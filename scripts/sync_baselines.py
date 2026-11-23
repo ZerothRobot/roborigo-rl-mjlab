@@ -1,13 +1,13 @@
 """把 ``logs/`` 里的 SOTA 检查点同步成 ``baselines/`` 下的干净副本。
 
-读取 ``origo_rl_mjlab/baselines.py`` 的注册表，把每条记录 ``log_path`` 指向的检查点
+读取 ``roborigo_rl_mjlab/baselines.py`` 的注册表，把每条记录 ``log_path`` 指向的检查点
 复制到 ``baselines/<key>/``。默认幂等：目标已存在就跳过，除非 ``--overwrite``。
 
 ``log_path`` 指向本仓库 ``logs/`` 内的检查点时可直接复制；源文件缺失（例如检查点已随
 日志清理删除）的条目以 ``[missing]`` 报告并跳过，``--strict`` 可改为直接报错。
 
 Usage:
-  conda activate origo_mjlab
+  conda activate roborigo_mjlab
   python scripts/sync_baselines.py [--overwrite] [--dry-run] [--strict]
 """
 
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 
-from origo_rl_mjlab.baselines import sync_baselines
+from roborigo_rl_mjlab.baselines import sync_baselines
 
 
 def main() -> int:

@@ -23,7 +23,7 @@ from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer, ViserPlayViewer
 
 if TYPE_CHECKING:
-  from origo_rl_mjlab.baselines import Baseline
+  from roborigo_rl_mjlab.baselines import Baseline
 
 
 def load_checkpoint_into_runner(runner, resume_path: Path, device: str) -> None:
@@ -115,7 +115,7 @@ class DefaultViserPlayViewer(ViserPlayViewer):
           if self._active_baseline is not None
           else titles[0]
         ),
-        hint="已收藏的 Origo SOTA 检查点；选择后点击 Load 热切换，无需重启。",
+        hint="已收藏的 RoboRigo SOTA 检查点；选择后点击 Load 热切换，无需重启。",
       )
       self._baseline_info = self._server.gui.add_html(self._baseline_status_html())
       load_button = self._server.gui.add_button("Load", icon=viser.Icon.UPLOAD)
@@ -386,7 +386,7 @@ def run_play(task_id: str, cfg: PlayConfig, baseline: "Baseline | None" = None):
   if resolved_viewer == "native":
     NativeMujocoViewer(env, policy).run()
   elif resolved_viewer == "viser":
-    from origo_rl_mjlab.baselines import baselines_for_task
+    from roborigo_rl_mjlab.baselines import baselines_for_task
 
     task_baselines = (
       baselines_for_task(task_id) if isinstance(policy, SwitchablePolicy) else []
@@ -435,7 +435,7 @@ def _extract_baseline_flags(argv: list[str]) -> tuple[str | None, bool, list[str
 
 
 def print_baselines() -> None:
-  from origo_rl_mjlab.baselines import iter_baselines
+  from roborigo_rl_mjlab.baselines import iter_baselines
 
   print("Registered baselines (priority order):")
   for baseline in iter_baselines():
@@ -457,7 +457,7 @@ def print_baselines() -> None:
 
 def main():
   # Baseline flags are handled first so they work with or without a task id.
-  from origo_rl_mjlab.baselines import resolve_baseline
+  from roborigo_rl_mjlab.baselines import resolve_baseline
 
   baseline_key, list_baselines, argv_rest = _extract_baseline_flags(sys.argv[1:])
   if list_baselines:
@@ -467,7 +467,7 @@ def main():
   # Parse first argument to choose the task.
   # Import tasks to populate the registry.
   import mjlab.tasks  # noqa: F401
-  import origo_rl_mjlab.tasks
+  import roborigo_rl_mjlab.tasks
 
   baseline = resolve_baseline(baseline_key) if baseline_key is not None else None
   if baseline is not None and (not argv_rest or argv_rest[0].startswith("-")):

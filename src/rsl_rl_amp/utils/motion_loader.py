@@ -95,7 +95,7 @@ class AMPLoader:
         self._body_ori_b_list = []
         self._body_lin_vel_b_list = []
         self._body_ang_vel_b_list = []
-        # Per-file frame step: walking clips (30/50/100 fps) and Origo get-up
+        # Per-file frame step: walking clips (30/50/100 fps) and RoboRigo get-up
         # clips (50 fps) may coexist in one multi-path load.
         self._frame_dt_list = []
         

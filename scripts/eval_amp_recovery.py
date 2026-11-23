@@ -1,4 +1,4 @@
-"""Evaluate an Origo AMP checkpoint on recovery and velocity tracking.
+"""Evaluate an RoboRigo AMP checkpoint on recovery and velocity tracking.
 
 Recovery mode resets every env from a fallen/get-up frame and measures whether
 the policy reaches a supported stand within the 500-step (10 s) delay window.
@@ -6,7 +6,7 @@ Tracking mode resets from walk frames and measures command tracking error.
 
 Usage:
     python scripts/eval_amp_recovery.py \
-        --checkpoint-file logs/rsl_rl/origo_amp_recovery/<run>/model_500.pt \
+        --checkpoint-file logs/rsl_rl/roborigo_amp_recovery/<run>/model_500.pt \
         --mode recovery --num-envs 64 --max-steps 500
 """
 
@@ -24,13 +24,13 @@ from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
 
-import origo_rl_mjlab.tasks  # noqa: F401  (registers Origo tasks)
+import roborigo_rl_mjlab.tasks  # noqa: F401  (registers RoboRigo tasks)
 
 
 @dataclass(frozen=True)
 class EvalConfig:
     checkpoint_file: Path
-    task: str = "Origo-AMP-Flat-Recovery"
+    task: str = "RoboRigo-AMP-Flat-Recovery"
     mode: str = "recovery"  # recovery | tracking
     num_envs: int = 64
     max_steps: int = 500

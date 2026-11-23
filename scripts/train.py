@@ -212,7 +212,7 @@ def main():
   # Parse first argument to choose the task.
   # Import tasks to populate the registry.
   import mjlab.tasks  # noqa: F401
-  import origo_rl_mjlab.tasks
+  import roborigo_rl_mjlab.tasks
 
   all_tasks = list_tasks()
   chosen_task, remaining_args = tyro.cli(
