@@ -7,7 +7,7 @@
 上游 `rsl-rl-lib` 不含 AMP 算法，因此本仓库自带这一份实现，**仅 AMP 任务**
 （`RoboRigo-AMP-Flat` / `RoboRigo-AMP-Flat-Recovery`）使用。
 
-它与本仓库依赖的 `rsl_rl`（`rsl-rl-lib` 5.0.1）是两个独立命名空间：
+它与本仓库依赖的 `rsl_rl`（`rsl-rl-lib` 5.4.2）是两个独立命名空间：
 本包导入名是 `rsl_rl_amp`，不导入 `rsl_rl`；上游也不导入 `rsl_rl_amp`。
 
 ## 许可证

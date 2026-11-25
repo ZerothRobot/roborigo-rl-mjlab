@@ -7,6 +7,8 @@ motion files contain 22 robot bodies (the MuJoCo ``world`` body is excluded).
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.managers.event_manager import EventTermCfg
@@ -14,16 +16,19 @@ from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from roborigo_rl_mjlab import SRC_PATH
-from roborigo_rl_mjlab.assets.robots.roborigo.roborigo_constants import ROBORIGO_ACTION_SCALE, get_roborigo_robot_cfg
+from roborigo_rl_mjlab.assets.robots.roborigo.roborigo_constants import (
+  ROBORIGO_ACTION_SCALE,
+  get_amp_flat_spec,
+  get_roborigo_robot_cfg,
+)
 from roborigo_rl_mjlab.tasks.amp_loco import mdp
 from roborigo_rl_mjlab.tasks.amp_loco.amp_env_cfg import make_amp_env_cfg
 
 
 # Omnidirectional AMP expert data (stand / walk / run / side / turn).
-MOTION_DIR = SRC_PATH / "assets" / "motions" / "roborigo" / "amp_omni"
-# 2026-10-23 re-export of the same 14 clips through the current RoboRigo retarget
-# pipeline (full-body ground / self-collision / hand support constraints).
-MOTION_DIR_UNIFIED = SRC_PATH / "assets" / "motions" / "roborigo" / "amp_omni_20261023"
+# 14 clips re-exported from E1 through the current RoboRigo retarget pipeline;
+# each file keeps its source FPS (50 / 60 / 100 Hz).
+MOTION_DIR = SRC_PATH / "assets" / "motions" / "roborigo" / "amp_runner"
 # Fall-and-get-up expert data. RoboRigo-native clips only; the six Edu3 clips that
 # previously lived here are archived under assets/motions/edu3_legacy/.
 RECOVERY_DIR = SRC_PATH / "assets" / "motions" / "roborigo" / "amp_recovery_roborigo_20261023"
@@ -58,7 +63,9 @@ def _set_body_terms(cfg: ManagerBasedRlEnvCfg) -> None:
       terms["body_ang_vel_b"].params["body_cfg"].body_names = ROBORIGO_AMP_BODY_NAMES
 
 
-def roborigo_amp_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+def roborigo_amp_flat_env_cfg(
+  play: bool = False, *, use_flat_contact_model: bool = True
+) -> ManagerBasedRlEnvCfg:
   """Create the flat-ground RoboRigo omnidirectional AMP task."""
   cfg = make_amp_env_cfg()
 
@@ -67,6 +74,15 @@ def roborigo_amp_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.scene.entities = {
     "robot": get_roborigo_robot_cfg(action_delay_range=(0, 0) if play else (0, 2))
   }
+  if use_flat_contact_model:
+    robot = cfg.scene.entities["robot"]
+    robot.spec_fn = get_amp_flat_spec
+    # 机器人之间不生成接触，地面仍可通过 contype=1 与机器人接触。
+    robot.collisions = tuple(
+      replace(collision, contype=0, conaffinity=1) for collision in robot.collisions
+    )
+    cfg.scene.sensors = tuple(sensor for sensor in cfg.scene.sensors if sensor.name != "self_collision")
+    del cfg.rewards["self_collisions"]
   cfg.viewer.body_name = ROBORIGO_AMP_ANCHOR
   cfg.viewer.distance = 1.8
   cfg.viewer.elevation = -10.0
@@ -108,7 +124,7 @@ def roborigo_amp_recovery_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     fallen robot cannot track commands); the AMP style reward stays on and
     becomes the primary get-up learning signal via the "getup" label.
   """
-  cfg = roborigo_amp_flat_env_cfg(play=False)
+  cfg = roborigo_amp_flat_env_cfg(play=False, use_flat_contact_model=False)
 
   cfg.scene.sensors = tuple(cfg.scene.sensors) + (ContactSensorCfg(
     name="recovery_nonfoot_contact",
@@ -126,7 +142,7 @@ def roborigo_amp_recovery_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     func=mdp.init_motion_loader,
     mode="startup",
     params={
-      "motion_dir": str(MOTION_DIR_UNIFIED),
+      "motion_dir": str(MOTION_DIR),
       "recovery_dir": str(RECOVERY_DIR),
       "delay_reset_env_ratio": 0.4,
       # 500 steps (10 s @ 50 Hz): the slowest expert get-up (fallAndGetUp_6,
@@ -157,7 +173,7 @@ def roborigo_amp_recovery_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     func=mdp.reset_from_motion_data,
     mode="reset",
     params={
-      "motion_dir": str(MOTION_DIR_UNIFIED),
+      "motion_dir": str(MOTION_DIR),
       "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)),
     },
   )

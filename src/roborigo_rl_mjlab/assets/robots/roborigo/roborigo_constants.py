@@ -1,14 +1,13 @@
 """MJLab configuration for the RoboRigo trainable full-body asset."""
 
-from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import mujoco
 
 from roborigo_rl_mjlab import SRC_PATH
-from mjlab.actuator import BuiltinPositionActuatorCfg, DelayedActuatorCfg
+from mjlab.actuator import BuiltinPositionActuatorCfg
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
-from mjlab.utils.os import update_assets
 
 from roborigo_description import (
   ACTION_SCALE,
@@ -61,15 +60,43 @@ _assert_joint_order_matches_mjcf()
 ROBORIGO_VELOCITY_LIMITS = {name: get_velocity_limit(name) for name in ROBORIGO_JOINT_NAMES}
 
 
-def get_assets(meshdir: str) -> dict[str, bytes]:
-  assets: dict[str, bytes] = {}
-  update_assets(assets, ROBORIGO_XML.parent / "../meshes", meshdir)
-  return assets
+def get_assets() -> dict[str, bytes]:
+  mesh_dir = (ROBORIGO_XML.parent / "../meshes").resolve()
+  return {path.name: path.read_bytes() for path in mesh_dir.iterdir() if path.is_file()}
 
 
 def get_spec() -> mujoco.MjSpec:
   spec = mujoco.MjSpec.from_file(str(ROBORIGO_XML))
-  spec.assets = get_assets(spec.meshdir)
+  spec.assets = get_assets()
+  return spec
+
+
+def get_amp_flat_spec() -> mujoco.MjSpec:
+  """为平地 AMP 恢复已验证的四点足底碰撞几何。"""
+  spec = get_spec()
+  # 机身与外观使用当前描述模型，足底接触沿用 AMP 基线的四个球形几何。
+  contact_positions = (
+    (-0.06770, -0.02000, -0.03287),
+    (-0.06770, 0.02000, -0.03287),
+    (0.08230, -0.02000, -0.03287),
+    (0.08230, 0.02000, -0.03287),
+  )
+  for side in ("left", "right"):
+    body_name = f"{side}_ankle_roll_link"
+    geom_prefix = f"{body_name}_collision_"
+    body = spec.body(body_name)
+    for geom in list(body.geoms):
+      if geom.name.startswith(geom_prefix):
+        spec.delete(geom)
+    for index, position in enumerate(contact_positions):
+      body.add_geom(
+        name=f"{geom_prefix}{index}",
+        type=mujoco.mjtGeom.mjGEOM_SPHERE,
+        size=(0.0100, 0.0, 0.0),
+        pos=position,
+        rgba=(0.4, 0.6, 0.8, 0.35),
+        density=0.0,
+      )
   return spec
 
 
@@ -109,7 +136,10 @@ ROBORIGO_HOME_KEYFRAME = EntityCfg.InitialStateCfg(
 
 ROBORIGO_COLLISION = CollisionCfg(
   geom_names_expr=(r".*_collision.*",),
-  condim={r"^(left|right)_ankle_roll_link_collision_.*$": 3, ".*_collision.*": 1},
+  contype=1,
+  conaffinity=1,
+  condim={r"^(left|right)_ankle_roll_link_collision_.*$": 3, ".*": 1},
+  priority=0,
   friction={r"^(left|right)_ankle_roll_link_collision_.*$": (1.0,)},
 )
 
@@ -126,16 +156,16 @@ def get_roborigo_robot_cfg(
 
   ``action_delay_range`` is in decimated control steps (mirrors the E1
   recipe: training uses ``(0, 2)``, play ``(0, 0)``). It is converted to
-  physics-step lags for ``DelayedActuatorCfg`` (control = 4 physics steps at
-  decimation 4), so ``(0, 2)`` means 0-40 ms of randomized latency.
+  physics-step lags on each actuator configuration (control = 4 physics steps
+  at decimation 4), so ``(0, 2)`` means 0-40 ms of randomized latency.
   """
   low, high = action_delay_range
   assert 0 <= low <= high, action_delay_range
   articulation = ROBORIGO_ARTICULATION
   if high > 0:
-    wrapped = tuple(
-      DelayedActuatorCfg(
-        base_cfg=actuator,
+    delayed_actuators = tuple(
+      replace(
+        actuator,
         delay_min_lag=low * 4,
         delay_max_lag=high * 4,
         delay_hold_prob=0.9,
@@ -144,7 +174,7 @@ def get_roborigo_robot_cfg(
       for actuator in ROBORIGO_ARTICULATION.actuators
     )
     articulation = EntityArticulationInfoCfg(
-      actuators=wrapped,
+      actuators=delayed_actuators,
       soft_joint_pos_limit_factor=ROBORIGO_ARTICULATION.soft_joint_pos_limit_factor,
     )
   return EntityCfg(

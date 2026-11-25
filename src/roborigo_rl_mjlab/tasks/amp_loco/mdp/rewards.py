@@ -350,14 +350,10 @@ def base_angular_velocity_xy_l2(
 
 
 def energy_l2(env: ManagerBasedRlEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-  """Electrical-power norm ``|actuator_force * joint_vel|`` over the subset.
-
-  mjlab 1.2.0 exposes per-joint ``actuator_force`` instead of E1's
-  ``qfrc_actuator``; both are generalized actuator forces in joint order.
-  """
+  """计算所选关节的广义力功率范数。"""
   asset: Entity = env.scene[asset_cfg.name]
   power = torch.abs(
-    asset.data.actuator_force[:, asset_cfg.joint_ids]
+    asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
     * asset.data.joint_vel[:, asset_cfg.joint_ids]
   )
   return torch.linalg.vector_norm(power, dim=1)

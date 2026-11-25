@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import copy
 import math
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import mujoco
 import numpy as np
 import torch
 
-from mjlab.managers import CommandTerm, CommandTermCfg
+from mjlab.managers import CommandTerm
+from mjlab.tasks.tracking.mdp import MotionCommandCfg as MjlabMotionCommandCfg
 from mjlab.utils.lab_api.math import (
   matrix_from_quat,
   quat_apply,
@@ -31,23 +32,51 @@ _DESIRED_FRAME_COLORS = ((1.0, 0.5, 0.5), (0.5, 1.0, 0.5), (0.5, 0.5, 1.0))
 
 class MotionLoader:
   def __init__(
-    self, motion_file: str, body_indexes: torch.Tensor, device: str = "cpu"
+    self,
+    motion_file: str,
+    body_indexes: torch.Tensor,
+    body_names: tuple[str, ...],
+    device: str = "cpu",
   ) -> None:
-    data = np.load(motion_file)
-    self.joint_pos = torch.tensor(data["joint_pos"], dtype=torch.float32, device=device)
-    self.joint_vel = torch.tensor(data["joint_vel"], dtype=torch.float32, device=device)
-    self._body_pos_w = torch.tensor(
-      data["body_pos_w"], dtype=torch.float32, device=device
-    )
-    self._body_quat_w = torch.tensor(
-      data["body_quat_w"], dtype=torch.float32, device=device
-    )
-    self._body_lin_vel_w = torch.tensor(
-      data["body_lin_vel_w"], dtype=torch.float32, device=device
-    )
-    self._body_ang_vel_w = torch.tensor(
-      data["body_ang_vel_w"], dtype=torch.float32, device=device
-    )
+    with np.load(motion_file) as data:
+      self.joint_pos = torch.tensor(
+        data["joint_pos"], dtype=torch.float32, device=device
+      )
+      self.joint_vel = torch.tensor(
+        data["joint_vel"], dtype=torch.float32, device=device
+      )
+      self._body_pos_w = torch.tensor(
+        data["body_pos_w"], dtype=torch.float32, device=device
+      )
+      self._body_quat_w = torch.tensor(
+        data["body_quat_w"], dtype=torch.float32, device=device
+      )
+      self._body_lin_vel_w = torch.tensor(
+        data["body_lin_vel_w"], dtype=torch.float32, device=device
+      )
+      self._body_ang_vel_w = torch.tensor(
+        data["body_ang_vel_w"], dtype=torch.float32, device=device
+      )
+      if "body_names" in data.files:
+        motion_body_names = tuple(
+          name.decode("utf-8") if isinstance(name, (bytes, np.bytes_)) else str(name)
+          for name in data["body_names"]
+        )
+        motion_body_indexes = {
+          name: index for index, name in enumerate(motion_body_names)
+        }
+        missing_names = tuple(
+          name for name in body_names if name not in motion_body_indexes
+        )
+        if missing_names:
+          raise ValueError(
+            f"Motion file {motion_file} does not contain requested bodies: {missing_names}"
+          )
+        body_indexes = torch.tensor(
+          [motion_body_indexes[name] for name in body_names],
+          dtype=torch.long,
+          device=device,
+        )
     self._body_indexes = body_indexes
     self.body_pos_w = self._body_pos_w[:, self._body_indexes]
     self.body_quat_w = self._body_quat_w[:, self._body_indexes]
@@ -75,7 +104,10 @@ class MotionCommand(CommandTerm):
     )
 
     self.motion = MotionLoader(
-      self.cfg.motion_file, self.body_indexes, device=self.device
+      self.cfg.motion_file,
+      self.body_indexes,
+      self.cfg.body_names,
+      device=self.device,
     )
     self.time_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
     self.body_pos_relative_w = torch.zeros(
@@ -362,11 +394,16 @@ class MotionCommand(CommandTerm):
 
     self.robot.clear_state(env_ids=env_ids)
 
-  def _update_command(self):
-    self.time_steps += 1
-    env_ids = torch.where(self.time_steps >= self.motion.time_step_total)[0]
-    if env_ids.numel() > 0:
-      self._resample_command(env_ids)
+  def _update_command(self, env_ids: torch.Tensor | None = None):
+    if env_ids is None:
+      self.time_steps += 1
+      finished_env_ids = torch.where(self.time_steps >= self.motion.time_step_total)[0]
+    else:
+      finished_env_ids = env_ids[
+        self.time_steps[env_ids] >= self.motion.time_step_total
+      ]
+    if finished_env_ids.numel() > 0:
+      self._resample_command(finished_env_ids)
 
     anchor_pos_w_repeat = self.anchor_pos_w[:, None, :].repeat(
       1, len(self.cfg.body_names), 1
@@ -392,7 +429,7 @@ class MotionCommand(CommandTerm):
       delta_ori_w, self.body_pos_w - anchor_pos_w_repeat
     )
 
-    if self.cfg.sampling_mode == "adaptive":
+    if self.cfg.sampling_mode == "adaptive" and env_ids is None:
       self.bin_failed_count = (
         self.cfg.adaptive_alpha * self._current_bin_failed
         + (1 - self.cfg.adaptive_alpha) * self.bin_failed_count
@@ -471,26 +508,6 @@ class MotionCommand(CommandTerm):
 
 
 @dataclass(kw_only=True)
-class MotionCommandCfg(CommandTermCfg):
-  motion_file: str
-  anchor_body_name: str
-  body_names: tuple[str, ...]
-  entity_name: str
-  pose_range: dict[str, tuple[float, float]] = field(default_factory=dict)
-  velocity_range: dict[str, tuple[float, float]] = field(default_factory=dict)
-  joint_position_range: tuple[float, float] = (-0.52, 0.52)
-  adaptive_kernel_size: int = 1
-  adaptive_lambda: float = 0.8
-  adaptive_uniform_ratio: float = 0.1
-  adaptive_alpha: float = 0.001
-  sampling_mode: Literal["adaptive", "uniform", "start"] = "adaptive"
-
-  @dataclass
-  class VizCfg:
-    mode: Literal["ghost", "frames"] = "ghost"
-    ghost_color: tuple[float, float, float, float] = (0.5, 0.7, 0.5, 0.5)
-
-  viz: VizCfg = field(default_factory=VizCfg)
-
+class MotionCommandCfg(MjlabMotionCommandCfg):
   def build(self, env: ManagerBasedRlEnv) -> MotionCommand:
     return MotionCommand(self, env)

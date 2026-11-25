@@ -7,7 +7,7 @@ silently mixed into RoboRigo training.
 
 Usage:
     python scripts/validate_amp_motion.py \
-        src/roborigo_rl_mjlab/assets/motions/roborigo/amp_omni_20261023 \
+        src/roborigo_rl_mjlab/assets/motions/roborigo/amp_runner \
         src/roborigo_rl_mjlab/assets/motions/roborigo/amp_recovery_roborigo_20261023
 """
 

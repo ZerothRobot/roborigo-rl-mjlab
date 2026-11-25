@@ -1,6 +1,6 @@
 # roborigo-rl-mjlab
 
-**RoboRigo 强化学习训练后端 A** —— 基于 [mjlab](https://github.com/mujocolab/mjlab) **1.2.0** + MuJoCo-Warp。
+**RoboRigo 强化学习训练后端 A** —— 基于 [mjlab](https://github.com/mujocolab/mjlab) **1.6.0** + MuJoCo-Warp。
 
 本仓库定义 RoboRigo 的训练任务（速度跟踪、动作跟踪、起身、AMP 行走/恢复）、奖励函数与环境配置。
 框架（mjlab / MuJoCo-Warp / RSL-RL）通过依赖获取；机器人关节与执行器数值以
@@ -24,19 +24,22 @@
 ```toml
 [project]
 dependencies = [
-    "mjlab==1.2.0",
-    "mujoco==3.5.0",
-    "mujoco-warp==3.5.0",
-    "warp-lang==1.12.1",
+    "mjlab==1.6.0",
+    "mujoco==3.11.0",
+    "mujoco-warp==3.11.0",
+    "warp-lang==1.16.0",
+    "rsl-rl-lib==5.4.2",
+    "numpy",
+    "torch>=2.7.0",
     "scipy>=1.16.0",
 ]
 ```
 
 | 依赖 | 角色 |
 |---|---|
-| [mjlab](https://github.com/mujocolab/mjlab) 1.2.0 | 中立 RL 框架（Apache-2.0）：环境、管理器、任务注册表、RL 封装 |
+| [mjlab](https://github.com/mujocolab/mjlab) 1.6.0 | 中立 RL 框架（Apache-2.0）：环境、管理器、任务注册表、RL 封装 |
 | [MuJoCo-Warp](https://github.com/google-deepmind/mujoco_warp) | GPU 加速物理后端 |
-| [RSL-RL](https://github.com/leggedrobotics/rsl_rl) `rsl-rl-lib` 5.0.1 | PPO 实现（由 mjlab 1.2.0 决定版本） |
+| [RSL-RL](https://github.com/leggedrobotics/rsl_rl) `rsl-rl-lib` 5.4.2 | PPO 实现 |
 | [`roborigo-description`](../roborigo-description) | 机器人描述的权威来源（关节顺序/限位/执行器参数） |
 
 **运行时不依赖 `roborigo-description`**：MJCF 与 mesh 以本地副本形式携带在本仓库内
@@ -47,10 +50,8 @@ dependencies = [
 ## 环境准备
 
 ```bash
-conda create -y -n roborigo_mjlab python=3.11
-conda activate roborigo_mjlab
-python -m pip install -U pip setuptools wheel
-python -m pip install -e .        # 在仓库根目录执行
+uv sync --locked
+source .venv/bin/activate
 ```
 
 版本自检：
@@ -82,7 +83,7 @@ python -c "import mjlab, importlib.metadata as m; print('mjlab', m.version('mjla
 ## 使用
 
 ```bash
-conda activate roborigo_mjlab
+source .venv/bin/activate
 cd roborigo-rl-mjlab
 
 # 列出任务（含 mjlab 自带任务）
@@ -94,7 +95,7 @@ python scripts/train.py RoboRigo-Flat --env.scene.num-envs 4 --agent.max-iterati
 
 # 训练动作跟踪任务必须显式给出参考动作（motion_file）
 python scripts/train.py RoboRigo-Tracking \
-    --motion-file src/roborigo_rl_mjlab/assets/motions/roborigo/amp_omni/walk.npz
+    --motion-file src/roborigo_rl_mjlab/assets/motions/roborigo/amp_runner/walk.npz
 
 # 回放 / 可视化
 python scripts/play.py RoboRigo-Flat --checkpoint-file logs/rsl_rl/roborigo_velocity/<run>/model_5000.pt
@@ -108,8 +109,8 @@ python scripts/play.py --baseline roborigo-amp-walk-sota --viewer viser
 python scripts/train.py RoboRigo-Flat --help
 ```
 
-不需要设置 `PYTHONPATH=.`：`rsl_rl_amp` 位于 `src/` 下并随本包一起安装
-（`pip install -e .`），`import rsl_rl_amp` 与 `import roborigo_rl_mjlab` 都由安装解析。
+不需要设置 `PYTHONPATH=.`：`rsl_rl_amp` 位于 `src/` 下，执行 `uv sync --locked` 后
+会与主包一并安装，`import rsl_rl_amp` 与 `import roborigo_rl_mjlab` 均由安装解析。
 
 ---
 
@@ -134,9 +135,10 @@ roborigo-rl-mjlab/
         ├── baselines.py    # SOTA 检查点注册表（1 条，见下）
         ├── assets/
         │   ├── robots/roborigo/   # roborigo_constants.py + mjcf/roborigo.xml + meshes/*.STL
-        │   └── motions/roborigo/  # amp_omni(14, walk SOTA) + amp_omni_20261023(14)
-        │                       # + amp_recovery_roborigo_20261023(8)
-        │                       # + ../edu3_legacy/amp_recovery(6, 已归档不加载)
+        │   └── motions/
+        │       ├── roborigo/amp_runner/                     # 14 段 E1 重定向 AMP 数据
+        │       ├── roborigo/amp_recovery_roborigo_20261023/ # 8 段跌倒自起
+        │       └── edu3_legacy/amp_recovery/                # 6 段 Edu3 恢复数据（归档不加载）
         └── tasks/
             ├── velocity/config/roborigo/    # RoboRigo-Flat
             ├── tracking/config/roborigo/    # RoboRigo-Tracking（含 No-State-Estimation）
@@ -152,15 +154,11 @@ roborigo-rl-mjlab/
 
 ## 关键设计
 
-### 框架代码副本（本阶段的取舍）
+### mjlab 任务配置
 
-本阶段的目标是**优先保证迁移后的训练可用性**，与源仓库 `rl_mjlab` 保持一致的
-mjlab **1.2.0** 技术栈（暂不升级到 1.6.0）。因此 `src/roborigo_rl_mjlab/tasks/` 下
-保留了一部分 mjlab 1.2.x 时期的框架代码（`velocity_env_cfg.py`、
-`tracking_env_cfg.py`、若干 `mdp/*`、两个 runner 等，约 2700 行）。
-
-代价是：将来升级 mjlab 时，这些副本需要逐项合并。若要改为"只依赖上游"，需要
-针对新版 API 重写这一层。
+任务配置基于 mjlab 1.6.0 的环境与管理器接口，并在本仓库实现 RoboRigo 专属的
+观测、奖励、命令、终止条件及 AMP 扩展。任务通过显式导入注册，不声明
+`mjlab.tasks` 入口点。
 
 ### 关节顺序的权威来源
 
@@ -247,29 +245,25 @@ site，脚底相关观测与奖励继续不启用。
 
 ### AMP 参考数据与混合帧率
 
-`assets/motions/roborigo/` 下同时保留三组数据，用途不同：
+`assets/motions/roborigo/` 下保留两组训练数据：
 
 | 目录 | 内容 | 用途 |
 |---|---|---|
-| `amp_omni/` | 2026-10-16 的 14 段 RoboRigo 重定向数据 | 现有 `RoboRigo-AMP-Flat` SOTA 的回放与 A/B；帧率为源数据帧率（30/50/100 Hz），不再是新训练的数据源 |
-| `amp_omni_20261023/` | 同一批 14 段经当前 RoboRigo 重定向管线（全身地面／自碰撞／手部支撑约束）重导出，保留源帧率 | `RoboRigo-AMP-Flat-Recovery` 的行走数据 |
-| `amp_recovery_roborigo_20261023/` | 本轮 2575 帧 RoboRigo 跌倒自起序列切成的 8 段 fall→getup，50 Hz | `RoboRigo-AMP-Flat-Recovery` 的恢复数据 |
+| `amp_runner/` | 14 段 E1 动作经当前 RoboRigo 重定向管线（全身地面／自碰撞／手部支撑约束、源关节姿态参考）生成，覆盖 stand/walk/run/side/turn，保留源 FPS（50/60/100 Hz） | `RoboRigo-AMP-Flat` 与 `RoboRigo-AMP-Flat-Recovery` 的行走数据 |
+| `amp_recovery_roborigo_20261023/` | 2575 帧 RoboRigo 跌倒自起序列切成的 8 段 fall→getup，50 Hz | `RoboRigo-AMP-Flat-Recovery` 的恢复数据 |
 | `../edu3_legacy/amp_recovery/` | 6 段 Edu3 恢复数据，与 Edu3 仓库同名文件字节一致 | 仅归档，不参与训练 |
 
-`AMPLoader` 现按每个 npz 自带的 `fps` 分别计算帧步长，允许 30/50/100 Hz 行走与
+`AMPLoader` 按每个 npz 自带的 `fps` 分别计算帧步长，允许 50/60/100 Hz 行走与
 50 Hz 恢复数据混合；`amp_transition_dt` 固定为 0.02 s，按连续时间插值到策略步长。
 `amp_motion_labels`／`amp_motion_weights` 与文件发现顺序一致，恢复任务为 14 段行走 +
 8 段 getup。恢复 reset 额外按根高 < 0.30 m 过滤，避免从片段末尾的站立帧开始“恢复”。
-
-旧 `amp_omni` 的行走数据存在帧率标注问题：源帧（50/60/100 Hz）被统一写成 `fps=30`，
-而帧数未重采样；新训练应使用 `amp_omni_20261023`，旧目录仅为 SOTA 回放保留。
 
 训练前先跑数据校验；缺少 `joint_names`／`body_names`、关节超限或 `joint_vel` 与
 `gradient(joint_pos, 1/fps)` 不一致都会失败：
 
 ```bash
 python scripts/validate_amp_motion.py \
-  src/roborigo_rl_mjlab/assets/motions/roborigo/amp_omni_20261023 \
+  src/roborigo_rl_mjlab/assets/motions/roborigo/amp_runner \
   src/roborigo_rl_mjlab/assets/motions/roborigo/amp_recovery_roborigo_20261023
 python scripts/eval_amp_recovery.py \
   --checkpoint-file logs/rsl_rl/roborigo_amp_recovery/<run>/model_3000.pt \
@@ -291,9 +285,9 @@ python scripts/eval_amp_recovery.py \
 
 AMP 在上游 `rsl-rl-lib` 任何版本中都不存在，因此本仓库携带一份隔离实现
 （`src/rsl_rl_amp/`，rsl_rl 2.3.1 血统，逐字保留，仅 AMP 任务使用；与
-`rsl_rl` 5.0.1 是两个独立命名空间）。源仓库把它放在仓库根、依赖
+`rsl_rl` 5.4.2 是两个独立命名空间）。源仓库把它放在仓库根、依赖
 `PYTHONPATH=.` 才能导入；本仓库按标准 src 布局放在 `src/` 下并纳入打包，
-这样 `pip install -e .` 后直接 `python scripts/train.py` 即可。
+这样执行 `uv sync --locked` 后可直接运行 `python scripts/train.py`。
 
 ### ONNX 导出
 
@@ -308,13 +302,13 @@ AMP 在上游 `rsl-rl-lib` 任何版本中都不存在，因此本仓库携带�
 - [x] 迁移 RoboRigo 全部训练任务（velocity / tracking / getup / AMP）
 - [x] 机器人资产本地副本（MJCF + mesh，取自 `roborigo-description` 权威资产）
 - [x] 关节顺序导入期自检
-- [x] 迁移后逐任务冒烟（6 个任务）
+- [x] 迁移后逐任务冒烟（8 个注册任务，4096 并行环境，CUDA）
 - [x] 效果展示线：1 个 SOTA 检查点（现行力矩下的 AMP 全向行走）+ 注册表 + `baselines/README.md` + `sync_baselines.py`
 - [x] **恢复数据来源修复**：`amp_recovery` 的 6 段确认是 Edu3 数据拷贝，已归档到
       `assets/motions/edu3_legacy/amp_recovery/`；新增 8 段 RoboRigo 跌倒自起数据
       `amp_recovery_roborigo_20261023/`（50 Hz，2575 帧序列切分）
-- [x] **AMPLoader 混合帧率**：按每个 npz 的 `fps` 计算帧步长；新增 14 段
-      `amp_omni_20261023/`（当前重定向管线重导出，保留源帧率）与恢复 reset 根高过滤
+- [x] **AMPLoader 混合帧率**：按每个 npz 的 `fps` 计算帧步长；行走数据统一为 14 段
+      `amp_runner/`（E1 重定向重导出，保留源帧率），并加入恢复 reset 根高过滤
 - [ ] **统一 AMP 训练与评测**：`RoboRigo-AMP-Flat-Recovery` smoke test 通过后，
       以 4096 环境 × 20000 轮训练（每 500 轮保存），评测起身成功率与行走跟踪
 - [ ] 机器人资产接入显式声明所依据的 `roborigo-description` 版本
@@ -322,8 +316,8 @@ AMP 在上游 `rsl-rl-lib` 任何版本中都不存在，因此本仓库携带�
 - [x] MJCF 接入 `imu` site 与 `imu_ang_vel` / `imu_lin_vel` / `imu_lin_acc`
 - [x] 速度任务 actor 接入 `robot/imu_ang_vel`
 - [x] `RoboRigo-Tracking-No-State-Estimation` 可用（MJCF 已包含 `robot/imu_ang_vel`）
-- [ ] `RoboRigo-Tracking-Full-State` 新增变体冒烟
-- [ ] 视需要升级到 mjlab 1.6.0（届时需合并 `src/roborigo_rl_mjlab/tasks/` 下的框架副本）
+- [x] `RoboRigo-Tracking-Full-State` 新增变体冒烟
+- [x] 迁移到 mjlab 1.6.0，并更新依赖锁文件与任务 API 适配
 
 ---
 

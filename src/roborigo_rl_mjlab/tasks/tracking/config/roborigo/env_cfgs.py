@@ -6,8 +6,6 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
-from mjlab.tasks.tracking.mdp import MotionCommandCfg
-
 from roborigo_rl_mjlab import SRC_PATH
 from roborigo_rl_mjlab.assets.robots.roborigo.roborigo_constants import (
   ROBORIGO_ACTION_SCALE,
@@ -15,10 +13,11 @@ from roborigo_rl_mjlab.assets.robots.roborigo.roborigo_constants import (
   get_roborigo_robot_cfg,
 )
 import roborigo_rl_mjlab.tasks.tracking.mdp as mdp
+from roborigo_rl_mjlab.tasks.tracking.mdp import MotionCommandCfg
 from roborigo_rl_mjlab.tasks.tracking.tracking_env_cfg import make_tracking_env_cfg
 
 
-DEFAULT_MOTION = str(SRC_PATH / "assets/motions/roborigo/amp_omni/walk.npz")
+DEFAULT_MOTION = str(SRC_PATH / "assets/motions/roborigo/amp_runner/walk.npz")
 ROBORIGO_BODY_NAMES = (
   "base_link",
   "left_thigh_roll_link", "left_knee_link", "left_ankle_roll_link",

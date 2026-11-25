@@ -427,9 +427,7 @@ def make_amp_env_cfg() -> ManagerBasedRlEnvCfg:
     "joint_limits": RewardTermCfg(
       func=mdp.joint_pos_limits, weight=-5.0, params={"asset_cfg": _all_joints_cfg()}
     ),
-    # NOTE: DroidUpE1's `energy` term is omitted: mjlab 1.2.0 exposes
-    # `actuator_force` in actuation space (nu != nj for RoboRigo), which cannot be
-    # paired per-joint with `joint_vel`. joint_acc/action_rate cover smoothness.
+    # 能耗正则项不属于当前 RoboRigo 奖励配置。
     "flat_orientation": RewardTermCfg(
       func=mdp.flat_orientation_l2, weight=-1.0, params={"asset_cfg": _root_cfg()}
     ),

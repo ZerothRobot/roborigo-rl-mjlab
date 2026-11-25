@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from mjlab.rl import RslRlModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
-from .env_cfgs import MOTION_DIR, MOTION_DIR_UNIFIED, RECOVERY_DIR, ROBORIGO_AMP_BODY_NAMES
+from .env_cfgs import MOTION_DIR, RECOVERY_DIR, ROBORIGO_AMP_BODY_NAMES
 
 
 @dataclass
@@ -143,7 +143,7 @@ def roborigo_amp_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
   )
 
 
-# Discovery order across the multi-path loader: the re-exported amp_omni's 14
+# Discovery order across the multi-path loader: amp_runner's 14
 # clips sorted by name, then the 8 RoboRigo get-up episodes sorted by name.
 _ROBORIGO_AMP_LABELS = (
   "run", "run",
@@ -209,7 +209,7 @@ def roborigo_amp_recovery_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
     max_iterations=20000,
     amp_reward_coef=0.4,
     # Discriminator sees locomotion + recovery clips (multi-path loader).
-    amp_motion_files=(str(MOTION_DIR_UNIFIED), str(RECOVERY_DIR)),
+    amp_motion_files=(str(MOTION_DIR), str(RECOVERY_DIR)),
     amp_num_preload_transitions=200000,
     amp_task_reward_lerp=0.85,
     # Same hold as the validated walk-only recipe (2000): locomotion must be

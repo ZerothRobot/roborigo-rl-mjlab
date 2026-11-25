@@ -150,7 +150,8 @@ class UniformVelocityCommand(CommandTerm):
       self.cfg.lateral_deadband,
     )
 
-  def _update_command(self) -> None:
+  def _update_command(self, env_ids: torch.Tensor | None = None) -> None:
+    del env_ids
     self.vel_command_b[self.is_standing_env] = 0.0
 
   def create_gui(self, name, server, get_env_idx):
@@ -203,8 +204,10 @@ class UniformVelocityCommand(CommandTerm):
     self._joystick_sliders = sliders
     self._joystick_get_env_idx = get_env_idx
 
-  def compute(self, dt: float) -> None:
-    super().compute(dt)
+  def compute(
+    self, dt: float | torch.Tensor, env_ids: torch.Tensor | None = None
+  ) -> None:
+    super().compute(dt, env_ids)
     joystick_enabled = getattr(self, "_joystick_enabled", None)
     if joystick_enabled is not None and joystick_enabled.value:
       idx = self._joystick_get_env_idx()
