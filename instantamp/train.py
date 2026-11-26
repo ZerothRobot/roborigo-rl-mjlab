@@ -82,12 +82,12 @@ class Config:
     amp_gate: str = "track_shift"  # gate of the locomotion style while up: track_shift (moving x (amp_track_lo + track_lin), in
     #                                [0.25, 1.25]) | moving (a moving command) | track (moving x track_lin) | none
     amp_track_lo: float = 0.25  # the floor of the track_shift gate
-    amp_dir: str = "data/amp/walk_run"  # demos of the locomotion prior
+    amp_dir: str = "data/roborigo/gait"  # demos of the locomotion prior
     amp_getup: int = 1  # a second discriminator for the get-up style while the robot has not been up
-    amp_getup_dir: str = "data/recovery/lafan1"  # its demos: windows of not-up frames of the fallAndGetUp takes
+    amp_getup_dir: str = "data/roborigo/recovery"  # its demos: windows of not-up frames of the fallAndGetUp takes
     amp_getup_full: int = 0  # 1: the get-up style at full scale from the first iteration; 0: it shares amp_delay / amp_ramp
     amp_frames: int = 10  # frames per discriminator window (0.2 s)
-    amp_wrists: int = 1  # the wrist angles and velocities in the discriminator's frame
+    amp_wrists: int = 0  # RoboRigo has no wrist joints; both settings retain all 21 joints
     amp_style_scale: float = 5.0  # style = (1 + tanh((d - mean robot score) / scale)) / 2; 0: midpoint / half-gap of the two mean scores
     amp_disc_steps: int = 2  # discriminator steps per iteration (each prior)
     amp_batch: int = 4096
@@ -664,7 +664,7 @@ def save_policy(path, carry, meta, ode=None):
 
 
 def parse(argv=None) -> Config:
-    p = argparse.ArgumentParser(description="InstantAMP: train a G1 velocity-tracking policy with AMP through a learned world model.")
+    p = argparse.ArgumentParser(description="InstantAMP: train RoboRigo velocity tracking and fall recovery through its learned world model.")
     for f in dataclasses.fields(Config):
         p.add_argument(f"--{f.name}", type=type(f.default), default=f.default)
     return Config(**vars(p.parse_args(argv)))

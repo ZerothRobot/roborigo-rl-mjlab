@@ -1,16 +1,11 @@
-"""The Unitree G1 AMP-Flat environment as pure JAX functions of the robot's state, shared by the simulator (sim.py) and by imagination
-in the world model (train.py).
+"""RoboRigo velocity-tracking and get-up environment as pure JAX functions shared by simulation and imagination.
 
-The robot, actuators, observations, commands and most rewards follow the G1 AMP-Flat task of supermimic_AMP (mjlab), ported formula by
-formula; terminations, get-up recovery, pushes and shoves follow XSoma's AMP task.
+InstantAMP's collection, commands, observations, rewards, termination and recovery formulas are retained. Only the robot interface is
+replaced: 21 RoboRigo joints, its measured/default pose, PD/action scaling and effort/friction parameters, root height and body geometry.
+RoboRigo has no wrist joints, so the G1-only wrist-pose regularizer has no corresponding term here.
 
-  robot      mjlab's G1 (KNEES_BENT keyframe, full collision, per-joint action scale 0.25 effort / stiffness) and the Unitree actuator
-             model (torque-speed curve and friction)
-  commands   mjlab's UniformVelocityCommand (heading envs, standing envs, resampling every 3 to 8 s)
-  rewards    velocity tracking, regularizers, termination penalty, XSoma's rise penalty while down, a wrist pose penalty
-
-A state is S = (p, R, v, w, q, qd): pelvis position and rotation (body to world), the pelvis origin's world linear velocity, the world
-angular velocity, joint positions and velocities in DOF order.
+A state is S = (p, R, v, w, q, qd): base_link position and rotation (body to world), the base origin's world linear velocity, world
+angular velocity, and joint positions and velocities in DOF order.
 """
 
 from __future__ import annotations
@@ -25,12 +20,10 @@ import numpy as np
 from .rot import mv3, tr3
 
 # ------------------------------------------------------------------ robot
-DOF = ("left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch", "left_ankle_roll",
-       "right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch", "right_ankle_roll",
-       "waist_yaw", "waist_roll", "waist_pitch",
-       "left_shoulder_pitch", "left_shoulder_roll", "left_shoulder_yaw", "left_elbow", "left_wrist_roll", "left_wrist_pitch", "left_wrist_yaw",
-       "right_shoulder_pitch", "right_shoulder_roll", "right_shoulder_yaw", "right_elbow", "right_wrist_roll", "right_wrist_pitch",
-       "right_wrist_yaw")  # fmt: skip
+DOF = ("left_thigh_pitch", "left_thigh_roll", "left_thigh_yaw", "left_knee", "left_ankle_pitch", "left_ankle_roll",
+       "right_thigh_pitch", "right_thigh_roll", "right_thigh_yaw", "right_knee", "right_ankle_pitch", "right_ankle_roll",
+       "torso", "left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow_pitch",
+       "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow_pitch")  # fmt: skip
 J = len(DOF)
 SIM_DT, DECIMATION = 0.005, 4
 DT = SIM_DT * DECIMATION  # 50 Hz
@@ -38,61 +31,40 @@ EPISODE_S = 20.0
 MAX_EPISODE = math.ceil(EPISODE_S / DT)  # 1000 steps; time-out once the counter reaches it
 
 
-def _reflected(rotor, gear):
-    """Reflected inertia of a two-stage planetary gearbox (mjlab.utils.actuator.reflected_inertia_from_two_stage_planetary)."""
-    return rotor[0] * (gear[1] * gear[2]) ** 2 + rotor[1] * gear[2] ** 2 + rotor[2]
+def _group(name):
+    if any(k in name for k in ("thigh_pitch", "thigh_roll", "knee")):
+        return "leg"
+    if "ankle" in name:
+        return "ankle"
+    if "thigh_yaw" in name or name == "torso":
+        return "lateral"
+    return "arm"
 
 
-ARM_5020 = _reflected((0.139e-4, 0.017e-4, 0.169e-4), (1, 1 + 46 / 18, 1 + 56 / 16))
-ARM_7520_14 = _reflected((0.489e-4, 0.098e-4, 0.533e-4), (1, 4.5, 1 + 48 / 22))
-ARM_7520_22 = _reflected((0.489e-4, 0.109e-4, 0.738e-4), (1, 4.5, 5))
-ARM_5010_16 = 0.0021812
-OMEGA, ZETA = 10 * 2.0 * 3.1415926535, 2.0  # 10 Hz natural frequency, damping ratio 2
-
-# motor classes: armature, effort limit, the torque-speed curve (X1, X2 rad/s; Y1, Y2 N m) and friction (Fs, Fd)
+# Authoritative RoboRigo actuator snapshot: armature, peak effort, PD gains, raw-action scale, Coulomb and viscous friction.
+# No measured torque-speed curve exists in that snapshot. The Unitree curve is therefore disabled over the physical velocity range
+# (X1 is far above any finite joint velocity); effort clipping and measured friction remain active in InstantAMP's actuator equation.
 _M = {
-    "5020": (ARM_5020, 25.0, 30.86, 40.13, 24.8, 31.9, 0.6, 0.06),  # shoulders, elbows, wrist roll
-    "7520_14": (ARM_7520_14, 88.0, 22.63, 35.52, 71.0, 83.3, 1.6, 0.16),  # hip yaw, waist yaw
-    "7520_22": (ARM_7520_22, 139.0, 14.5, 22.7, 111.0, 131.0, 2.4, 0.24),  # hip pitch and roll, knee
-    "5010": (ARM_5010_16, 10.0, 27.0, 41.5, 9.5, 17.0, 0.0, 0.0),  # wrist pitch and yaw
-    "5020x2": (2 * ARM_5020, 50.0, 30.86, 40.13, 24.8, 31.9, 0.6, 0.06),  # waist pitch and roll, ankles: two 5020s
+    "leg": (0.02649, 25.0, 100.0, 3.0, 0.125, 0.51, 0.0432),
+    "lateral": (0.0067367, 10.0, 80.0, 2.5, 0.0625, 0.146, 0.0306),
+    "ankle": (0.0067367, 10.0, 40.0, 1.5, 0.25, 0.146, 0.0306),
+    "arm": (0.0067367, 10.0, 30.0, 1.2, 0.0833333, 0.146, 0.0306),
 }
-
-
-def _motor(name):
-    if any(k in name for k in ("hip_pitch", "hip_roll", "knee")):
-        return "7520_22"
-    if "hip_yaw" in name or name == "waist_yaw":
-        return "7520_14"
-    if "ankle" in name or name in ("waist_roll", "waist_pitch"):
-        return "5020x2"
-    if "wrist_pitch" in name or "wrist_yaw" in name:
-        return "5010"
-    return "5020"
-
-
-_P = np.asarray([_M[_motor(n)] for n in DOF], np.float64)
-ARMATURE = _P[:, 0].astype(np.float32)
-EFFORT = _P[:, 1].astype(np.float32)
-X1, X2, Y1, Y2, FS, FD = (_P[:, i].astype(np.float32) for i in range(2, 8))
+_P = np.asarray([_M[_group(n)] for n in DOF], np.float64)
+ARMATURE, EFFORT, KP, KD, ACTION_SCALE, FS, FD = (_P[:, i].astype(np.float32) for i in range(7))
+X1 = np.full(J, 1e6, np.float32)
+X2 = np.full(J, 2e6, np.float32)
+Y1 = EFFORT.copy()
+Y2 = EFFORT.copy()
 VA = 0.01  # rad/s at which the static friction is fully active
-KP = (_P[:, 0] * OMEGA**2).astype(np.float32)
-KD = (2.0 * ZETA * _P[:, 0] * OMEGA).astype(np.float32)
-ACTION_SCALE = (0.25 * _P[:, 1] / (_P[:, 0] * OMEGA**2)).astype(np.float32)  # 0.25 effort / stiffness
 
-_KNEES_BENT = {"hip_pitch": -0.312, "knee": 0.669, "ankle_pitch": -0.363, "elbow": 0.6, "left_shoulder_roll": 0.2, "left_shoulder_pitch": 0.2,
-               "right_shoulder_roll": -0.2, "right_shoulder_pitch": 0.2}  # fmt: skip
-
-
-def _default(name):
-    for k, v in _KNEES_BENT.items():
-        if (k == name) or (k in ("hip_pitch", "knee", "ankle_pitch", "elbow") and name.endswith(k)):
-            return v
-    return 0.0
-
-
-DEFAULT_Q = np.asarray([_default(n) for n in DOF], np.float32)
-DEFAULT_HEIGHT = 0.78  # pelvis height of the default pose
+_DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.30, "left_ankle_pitch": -0.20,
+            "left_ankle_roll": 0.025, "right_thigh_pitch": 0.10, "right_thigh_roll": 0.02, "right_knee": -0.30,
+            "right_ankle_pitch": 0.20, "right_ankle_roll": -0.025, "left_arm_pitch": -0.15, "left_arm_roll": 0.05,
+            "left_elbow_pitch": 0.60, "right_arm_pitch": 0.15, "right_arm_roll": -0.05,
+            "right_elbow_pitch": -0.60}
+DEFAULT_Q = np.asarray([_DEFAULT.get(n, 0.0) for n in DOF], np.float32)
+DEFAULT_HEIGHT = 0.3617  # base_link height of the authoritative standing keyframe
 SOFT_LIMIT = 0.9  # soft joint limits: this share of each joint's range, around its middle
 
 
@@ -103,8 +75,8 @@ def joint_target(a, bias):
 
 
 def actuator_torque(q, qd, target):
-    """Unitree actuator: PD torque, clipped by the torque-speed curve (Y1 when torque and velocity agree, Y2 when they oppose, both capped
-    by the effort limit, falling linearly to 0 between X1 and X2), minus the friction Fs tanh(qd / Va) + Fd qd."""
+    """RoboRigo PD torque with the reference effort/friction equation. Y1/Y2 equal the measured effort and X1/X2 disable the unavailable
+    Unitree torque-speed curve over the physical velocity range; friction is Fs tanh(qd / Va) + Fd qd."""
     tau = KP * (target - q) - KD * qd
     lim = jnp.minimum(jnp.where(qd * tau > 0, Y1, Y2), EFFORT)
     slope = jnp.clip(-lim / jnp.maximum(X2 - X1, 1e-6) * (jnp.abs(qd) - X1) + lim, 0.0, None)
@@ -172,13 +144,13 @@ def tick(c: Cmd, key) -> Cmd:
 # ------------------------------------------------------------------ observations (4 frames, time-major)
 HIST = 4
 FRAME_DIM = 3 + 3 + 3 + 3 * J  # base angular velocity, projected gravity, command, q - q0, qd, last action
-OBS_DIM = HIST * FRAME_DIM  # 384
+OBS_DIM = HIST * FRAME_DIM  # 288 for RoboRigo
 _NOISE = np.concatenate([np.full(3, 0.2), np.full(3, 0.05), np.zeros(3), np.full(J, 0.01), np.full(J, 0.5), np.zeros(J)]).astype(np.float32)
 
 
 def obs_frame(S, a_last, cmd, key=None):
-    """One frame of the actor observation, unscaled: the pelvis IMU's angular velocity (pelvis frame), gravity in the pelvis frame, the
-    command, q - q0, qd, the last raw action. key: add uniform noise (+-0.2, +-0.05, 0, +-0.01, +-0.5, 0)."""
+    """One frame of the actor observation, unscaled: base_link angular velocity (base frame), gravity in the base frame, the command,
+    q - q0, qd and the last raw action. key: add uniform noise (+-0.2, +-0.05, 0, +-0.01, +-0.5, 0)."""
     _, R, _, w, q, qd = S
     x = jnp.concatenate((mv3(tr3(R), w), -R[..., 2, :], cmd, q - DEFAULT_Q, qd, a_last), -1)
     if key is not None:
@@ -198,15 +170,14 @@ def push_frame(hist, frame, fresh=None):
 # A robot that is up (or has been up in this episode) is ended by a net contact force above 1 N on a termination body. A robot that
 # starts down (a get-up reset) is not ended by contact, is given GETUP_S to rise, and is penalized for being low and tilted until it has
 # been up.
-UP_HEIGHT, UP_TILT = 0.6, 0.3  # "up": pelvis above 0.6 m and 1 - cos(tilt) below 0.3 (about 45 degrees)
+# Preserve InstantAMP's height thresholds relative to each robot's standing base height: RoboRigo is 0.3617 m versus G1's 0.78 m.
+UP_HEIGHT, UP_TILT = 0.6 * DEFAULT_HEIGHT / 0.78, 0.3  # "up": base height and tilt; about 0.278 m and 45 degrees
 GETUP_S = 5.0
 GETUP_STEPS = int(GETUP_S / DT)
 CONTACT_FORCE = 1.0  # N
-# pelvis, hips, shoulders, torso and hands (the links that carry a collision geom); without the torso and the hands a policy learned to
-# walk on all fours without ever ending its episode
-TERMINATION_BODIES = ("pelvis", "left_hip_roll_link", "left_hip_yaw_link", "right_hip_roll_link", "right_hip_yaw_link",
-                      "left_shoulder_yaw_link", "right_shoulder_yaw_link", "torso_link",
-                      "left_wrist_pitch_link", "left_wrist_yaw_link", "right_wrist_pitch_link", "right_wrist_yaw_link")  # fmt: skip
+# base, hips, shoulders, torso and arm ends: the RoboRigo analogues of InstantAMP's termination bodies. Feet, knees and shins are excluded.
+TERMINATION_BODIES = ("base_link", "left_thigh_roll_link", "left_thigh_yaw_link", "right_thigh_roll_link", "right_thigh_yaw_link",
+                      "left_arm_yaw_link", "right_arm_yaw_link", "torso_link", "left_elbow_pitch_link", "right_elbow_pitch_link")  # fmt: skip
 
 
 def is_up(height, R):
@@ -227,23 +198,22 @@ SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 
 # ------------------------------------------------------------------ rewards (every weight times dt)
 WEIGHTS = {
-    "track_lin": 1.0,  # exp(-|v_pelvis (yaw frame) - (cmd_xy, 0)|^2 / 1^2), off while down
-    "track_ang": 1.0,  # exp(-((w_pelvis,z - cmd_wz)^2 + |w_pelvis,body xy|^2) / 3.14^2), off while down
-    "rise": -1.0,  # 2 (1 - clip(z / 0.75)) + 2 clip(1 - R_zz), only while down
-    "body_ang_vel_xy": 0.5,  # exp(-|w_pelvis,body xy|^2 / 3.14^2), off while down
+    "track_lin": 1.0,  # exp(-|v_base (yaw frame) - (cmd_xy, 0)|^2 / 1^2), off while down
+    "track_ang": 1.0,  # exp(-((w_base,z - cmd_wz)^2 + |w_base,body xy|^2) / 3.14^2), off while down
+    "rise": -1.0,  # 2 (1 - clip(z / RISE_HEIGHT)) + 2 clip(1 - R_zz), only while down
+    "body_ang_vel_xy": 0.5,  # exp(-|w_base,body xy|^2 / 3.14^2), off while down
     "termination": -200.0,
     "joint_acc": -2.5e-7,
     "joint_limits": -10.0,
     "action_rate": -0.01,
     "foot_slip": -0.25,
     "self_collision": -0.1,
-    "wrist_pose": -0.2,  # sum over the 6 wrist joints of (q - default)^2
 }
-WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)
+WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)  # empty: RoboRigo has no wrist joints
 TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = 1.0  # std (m/s) of the linear tracking kernel
 TRACK_ANG_STD = 3.14  # std (rad/s) of the yaw-rate part of the angular tracking kernel
-RISE_HEIGHT = 0.75  # the pelvis height at which the rise penalty's "low" part vanishes
+RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as InstantAMP, about 0.347 m
 
 
 class Kin(NamedTuple):
@@ -277,8 +247,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * contact, -1) * active
     return {"track_lin": (1 - rec) * lin, "track_ang": (1 - rec) * ang, "rise": rec * (2.0 * low + 2.0 * tilt), "body_ang_vel_xy": (1 - rec) * root_rot,
             "termination": terminated, "joint_acc": jnp.sum(jnp.square(acc), -1), "joint_limits": lim,
-            "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_slip": slip, "self_collision": collisions,
-            "wrist_pose": jnp.sum(jnp.square(q1[:, WRIST_IDX] - DEFAULT_Q[list(WRIST_IDX)]), -1)}  # fmt: skip
+            "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_slip": slip, "self_collision": collisions}  # fmt: skip
 
 
 def weighted(terms):
@@ -287,7 +256,7 @@ def weighted(terms):
 
 # ------------------------------------------------------------------ domain randomization (at start-up, once per env)
 FOOT_FRICTION = (0.3, 1.2)  # one value shared by the foot geoms of an env
-N_FOOT_GEOMS = 14  # 7 sole capsules a foot
+N_FOOT_GEOMS = 2  # one reduced convex collision hull per foot
 ENCODER_BIAS = 0.015  # +- rad per joint
 TORSO_COM = (0.025, 0.025, 0.03)  # +- m added to torso_link's CoM
 FOOT_CONTACT_H, FOOT_CONTACT_SOFT = 0.001, 0.001  # imagination: a foot whose lowest sole point is within 1 mm of the floor touches it

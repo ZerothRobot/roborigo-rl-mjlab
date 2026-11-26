@@ -1,17 +1,8 @@
-"""Adversarial motion prior (AMP, Peng et al. 2021) for the G1, in JAX and on the world model's imagination.
+"""Adversarial motion prior (AMP, Peng et al. 2021) for RoboRigo, in JAX and on the world model's imagination.
 
-A discriminator tells windows of `frames` consecutive 50 Hz frames of the robot's motion from windows of the human walking and running
-clips (data/amp/walk_run, tools/download_data.sh). Its score gives a style reward for the imagined motion, which the policy follows
-through the world model like every other term of the reward: the style reward is differentiable in the imagined states.
-
-A frame holds the joint positions and velocities, the pelvis's angular velocity in the pelvis frame, the direction of gravity in the
-pelvis frame, and the positions of the feet and hands relative to the pelvis in its heading frame (the ankle-roll and wrist-yaw links):
-29 + 29 + 3 + 3 + 12 = 76 values (64 with use_wrists(False)).
-
-The critic is a WGAN-GP critic (Gulrajani et al. 2017): the loss mean D(robot) - mean D(demo) + 1e-3 mean D(demo)^2 plus 10 times the squared
-deviation of the gradient norm from 1 at random points between a demo window and a robot window. The style reward is
-(1 + tanh((d - mu_robot) / scale)) / 2, centered at the robot's running mean score with a fixed scale (see `style`). Why WGAN-GP and not
-LSGAN: the policy follows the reward's gradient through the world model, so the critic's slope matters.
+InstantAMP's discriminator, WGAN-GP loss, normalization and differentiable style reward are unchanged. A frame contains the 21 joint
+positions and velocities, base angular velocity and gravity in the base frame, and feet/arm-end positions relative to the base in its
+heading frame: 21 + 21 + 3 + 3 + 12 = 60 values. RoboRigo has no wrist joints; its elbow-pitch links are the arm-end key bodies.
 """
 
 from __future__ import annotations
@@ -26,18 +17,16 @@ import numpy as np
 from . import env, nets, optim
 from .rot import mv3, quat_to_mat, tr3, yaw_mat
 
-WRIST = (19, 20, 21, 26, 27, 28)  # the G1's wrist roll, pitch and yaw in action order
-KEPT = np.arange(29)
-KEY_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link", "left_wrist_yaw_link", "right_wrist_yaw_link")
+WRIST = tuple(env.WRIST_IDX)  # empty on RoboRigo; retained only for InstantAMP's feature-switch interface
+KEPT = np.arange(env.J)
+KEY_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link", "left_elbow_pitch_link", "right_elbow_pitch_link")
 FRAME_DIM = 2 * len(KEPT) + 3 + 3 + 3 * len(KEY_BODIES)
 
 
 def use_wrists(on: bool):
-    """Keep the wrists in the frame features (on, the default) or leave them out (off). Left out, nothing in the reward held the
-    wrists, and a policy turned them to about 1.5 rad, each side another way. Call before Demos and init: the critic's input width
-    follows."""
+    """Reference-compatible feature switch. With no wrist joints, both settings retain all 21 RoboRigo joints."""
     global KEPT, FRAME_DIM
-    KEPT = np.arange(29) if on else np.asarray([j for j in range(29) if j not in WRIST])
+    KEPT = np.arange(env.J) if on else np.asarray([j for j in range(env.J) if j not in WRIST])
     FRAME_DIM = 2 * len(KEPT) + 3 + 3 + 3 * len(KEY_BODIES)
 
 

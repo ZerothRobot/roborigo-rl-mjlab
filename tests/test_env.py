@@ -20,7 +20,7 @@ from instantamp.sim import VelKinematics, build_scene, collider_points, unflatte
 def random_state(m, rng):
     d = mujoco.MjData(m)
     d.qpos[:] = 0
-    d.qpos[2] = 0.78
+    d.qpos[2] = env.DEFAULT_HEIGHT
     q = rng.normal(size=4)
     d.qpos[3:7] = q / np.linalg.norm(q)
     d.qpos[7:] = env.DEFAULT_Q + 0.3 * rng.normal(size=env.J)
@@ -33,7 +33,7 @@ def test_scene():
     m = build_scene()
     assert m.nu == env.J and m.nq == 7 + env.J
     assert tuple(m.joint(m.actuator_trnid[i, 0]).name.removeprefix("robot_").removesuffix("_joint") for i in range(m.nu)) == env.DOF
-    assert env.OBS_DIM == 384
+    assert env.OBS_DIM == 288
 
 
 def test_actuator_matches_mujoco():
@@ -51,7 +51,7 @@ def test_actuator_matches_mujoco():
 
 def test_velocity_kinematics_matches_mujoco():
     m = build_scene()
-    names = ["robot_torso_link", "robot_left_ankle_roll_link", "robot_right_wrist_yaw_link"]
+    names = ["robot_torso_link", "robot_left_ankle_roll_link", "robot_right_elbow_pitch_link"]
     kin = VelKinematics(m, names)
     rng = np.random.default_rng(1)
     for _ in range(5):
@@ -88,7 +88,7 @@ def test_default_pose_stands_on_the_floor():
 def test_rewards_and_amp_frame_shapes():
     N = 8
     k = jax.random.PRNGKey(0)
-    S = (jnp.zeros((N, 3)).at[:, 2].set(0.78), jnp.tile(jnp.eye(3), (N, 1, 1)), jnp.zeros((N, 3)), jnp.zeros((N, 3)),
+    S = (jnp.zeros((N, 3)).at[:, 2].set(env.DEFAULT_HEIGHT), jnp.tile(jnp.eye(3), (N, 1, 1)), jnp.zeros((N, 3)), jnp.zeros((N, 3)),
          jnp.tile(jnp.asarray(env.DEFAULT_Q), (N, 1)), jnp.zeros((N, env.J)))  # fmt: skip
     cmd = env.command(env.sample_cmd(k, N), S[1])
     frame = env.obs_frame(S, jnp.zeros((N, env.J)), cmd, k)
@@ -101,4 +101,4 @@ def test_rewards_and_amp_frame_shapes():
     assert float(terms["rise"].max()) == 0.0  # up: no rise penalty
     amp.use_wrists(True)
     f = amp.frame(S, jnp.zeros((N, 4, 3)))
-    assert f.shape == (N, amp.FRAME_DIM) == (N, 76)
+    assert f.shape == (N, amp.FRAME_DIM) == (N, 60)

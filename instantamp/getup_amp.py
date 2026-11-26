@@ -1,9 +1,9 @@
 """Demo windows of the get-up motion prior: the second discriminator.
 
-The clips are the LAFAN1 fallAndGetUp takes (data/recovery/lafan1, tools/download_data.sh). A demo window is `frames` consecutive
-frames of a take in which the robot is not up in any frame (env.is_up: pelvis at or below 0.6 m, or 1 - R_zz at or above 0.3): lying,
-sitting, getting up, and falling down. The frame features are those of the locomotion prior (amp.frame), so the same critic code,
-normalizer and style reward serve both discriminators.
+The clips are RoboRigo's converted fallAndGetUp takes (data/roborigo/recovery). A demo window is `frames` consecutive 50 Hz frames in
+which the robot is not up (env.is_up, using the standing-height-scaled RoboRigo threshold): lying, sitting, getting up and falling down.
+The frame features are those of the locomotion prior (amp.frame), so the same critic code, normalizer and style reward serve both
+discriminators.
 """
 
 from __future__ import annotations

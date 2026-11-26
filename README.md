@@ -1,5 +1,7 @@
 # InstantAMP: Train AMP in 30 minutes on 1 RTX 5090
 
+> **RoboRigo port:** see [ROBORIGO.md](ROBORIGO.md) for the robot contract, converted motion data, validation and training commands. The upstream G1 documentation is retained below for reference.
+
 InstantAMP trains a Unitree G1 velocity-tracking policy with an **adversarial motion prior (AMP)** in about 30 minutes on a single
 RTX 5090. The policy walks, runs, side-steps and turns like the human clips it learns from, and it gets back up after a fall.
 

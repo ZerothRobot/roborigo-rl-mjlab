@@ -1,0 +1,132 @@
+"""Numerical checks specific to the RoboRigo InstantAMP port, all on CPU and without importing the retired training project."""
+
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from instantamp import amp, critic, env, nets
+from instantamp.getup_amp import GetupDemos
+from instantamp.rot import quat_to_mat
+from instantamp.sim import Sim
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GAIT = ROOT / "data" / "roborigo" / "gait"
+RECOVERY = ROOT / "data" / "roborigo" / "recovery"
+
+
+@pytest.fixture(scope="module")
+def sim():
+    amp.use_wrists(False)
+    return Sim(num_envs=16, physics=False, walk_dir=str(GAIT), floor_dir=str(RECOVERY))
+
+
+def motion_pair(n=4):
+    with np.load(GAIT / "walk.npz", allow_pickle=False) as d:
+        def state(k):
+            xyzw = jnp.asarray(d["root_quat"][k])
+            return (jnp.asarray(d["root_pos"][k]), quat_to_mat(jnp.stack([xyzw[3], xyzw[0], xyzw[1], xyzw[2]], -1)),
+                    jnp.asarray(d["root_lin_vel"][k]), jnp.asarray(d["root_ang_vel"][k]),
+                    jnp.asarray(d["dof_pos"][k]), jnp.asarray(d["dof_vel"][k]))
+        return state(np.arange(n)), state(np.arange(1, n + 1))
+
+
+def finite_tree(tree):
+    return all(bool(jnp.isfinite(x).all()) for x in jax.tree.leaves(tree))
+
+
+def tree_norm(tree):
+    return sum(float(jnp.sum(jnp.abs(x))) for x in jax.tree.leaves(tree))
+
+
+def test_reset_banks_and_amp_windows(sim):
+    world = sim.world(jax.random.PRNGKey(0))
+    qpos, qvel, was_up = sim._fresh(jax.random.PRNGKey(1), world)
+    assert qpos.shape == (16, 7 + env.J) and qvel.shape == (16, 6 + env.J)
+    assert bool(jnp.isfinite(qpos).all() and jnp.isfinite(qvel).all())
+    S = (qpos[:, :3], quat_to_mat(qpos[:, 3:7]), qvel[:, :3],
+         jax.vmap(lambda R, w: R @ w)(quat_to_mat(qpos[:, 3:7]), qvel[:, 3:6]), qpos[:, 7:], qvel[:, 6:])
+    view = sim.view_state(S)
+    assert view.soles.shape[0] == was_up.shape[0] == 16
+    assert sim.soft_contact(view.soles).shape == (16, 2)
+    assert bool(jnp.isfinite(view.clearance).all())
+
+    demos = amp.Demos(str(GAIT), sim, 10)
+    robot = demos.sample(jax.random.PRNGKey(2), 8)
+    assert robot.shape == (8, 10, 60) and bool(jnp.isfinite(robot).all())
+    getup = GetupDemos(str(RECOVERY), sim, 10)
+    assert getup.n_windows > 0
+    down = getup.sample(jax.random.PRNGKey(3), 8)
+    assert down.shape == (8, 10, 60) and bool(jnp.isfinite(down).all())
+
+
+def test_world_model_inverse_updates_and_actor_reward_gradient(sim):
+    S0, S1 = motion_pair()
+    n = S0[0].shape[0]
+    v0 = sim.view_state(S0)
+    a0 = jnp.zeros((n, env.J))
+    bias = jnp.zeros((n, env.J))
+    xi = jnp.zeros((n, 4))
+    target = env.joint_target(a0, bias)
+    x = nets.wm_inputs(S0, S0[0][:, 2], v0.soles, target, xi)
+    y = nets.wm_targets(S0, S1, env.DT)
+
+    # The target/integrator pair must reconstruct the actual next state; a finite gradient alone cannot establish this.
+    reconstructed = nets.wm_integrate(S0, y, env.DT)
+    inverse_error = jnp.max(jnp.abs(nets.state_error(reconstructed, S1)))
+    assert float(inverse_error) < 2e-4, float(inverse_error)
+
+    params, bufs = nets.wm_init(jax.random.PRNGKey(4), x.shape[-1], y.shape[-1], (64, 64))
+    bufs["in_norm"] = nets.rn_update(bufs["in_norm"], x)
+    bufs["out_norm"] = nets.rn_update(bufs["out_norm"], y)
+    params["net"][-1]["w"] = 1e-3 * jax.random.normal(jax.random.PRNGKey(5), params["net"][-1]["w"].shape)
+    params["net"][-1]["b"] = jnp.zeros_like(params["net"][-1]["b"])
+
+    def wm_loss(net):
+        p = {**params, "net": net}
+        pred = nets.wm_step(p, bufs, S0, S0[0][:, 2], v0.soles, target, xi, env.DT)
+        return jnp.mean(nets.state_error(pred, S1) ** 2)
+
+    wl, wg = jax.value_and_grad(lambda net: wm_loss(net))(params["net"])
+    assert np.isfinite(wl) and finite_tree(wg) and tree_norm(wg) > 0
+
+    pi = nets.pi_init(jax.random.PRNGKey(6), env.OBS_DIM, env.J)
+    obs = 0.01 * jax.random.normal(jax.random.PRNGKey(7), (n, env.OBS_DIM))
+    cmd = env.command(env.sample_cmd(jax.random.PRNGKey(8), n), S0[1])
+
+    def rollout(a):
+        tgt = env.joint_target(a, bias)
+        S_hat = nets.wm_step(params, bufs, S0, S0[0][:, 2], v0.soles, tgt, xi, env.DT)
+        return S_hat, sim.view_state(S_hat)
+
+    # Confirm that the action itself reaches the learned dynamics, independently of the direct action-rate penalty.
+    def dynamics_loss(a):
+        S_hat, _ = rollout(a)
+        return jnp.sum(nets.increments(S0, S_hat) ** 2)
+
+    ag = jax.grad(dynamics_loss)(a0)
+    assert finite_tree(ag) and tree_norm(ag) > 0
+
+    def actor_loss(pi_):
+        a = nets.ode_step(nets.pi_apply(pi_, obs), a0, 3.24, 20.0)
+        S_hat, view = rollout(a)
+        contact = sim.soft_contact(view.soles)
+        terms = env.reward_terms(S0, S_hat, view.kin, a, a0, cmd, jnp.zeros(n, bool), jnp.zeros(n), contact,
+                                 jnp.zeros(n), sim.q_soft)
+        return -jnp.mean(sum(env.weighted(terms).values()))
+
+    al, pg = jax.value_and_grad(actor_loss)(pi)
+    assert np.isfinite(al) and finite_tree(pg) and tree_norm(pg) > 0
+
+
+def test_critic_completes_an_update():
+    st = critic.init(jax.random.PRNGKey(9), 12, hidden=(32, 16))
+    x = 0.1 * jax.random.normal(jax.random.PRNGKey(10), (3, 8, 12))
+    r = 0.1 * jax.random.normal(jax.random.PRNGKey(11), (2, 8))
+    d = jnp.zeros((2, 8))
+    st2, loss = critic.fit(st, x, r, d, jax.random.PRNGKey(12), 0.99, 0.95, 3e-4, epochs=1, minibatches=2)
+    assert np.isfinite(loss) and finite_tree(st2["net"])
+    assert tree_norm(jax.tree.map(lambda a, b: a - b, st["net"], st2["net"])) > 0

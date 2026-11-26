@@ -1,21 +1,12 @@
-"""The simulator of the G1 AMP-Flat task (env.py) on MuJoCo Warp through MJX, on a flat floor: N worlds, one jitted function per policy
-step.
+"""RoboRigo simulation on MuJoCo Warp through MJX: N independent worlds, one jitted function per policy step.
 
-The scene is mjlab's G1 (assets/g1_mjlab.xml) as mjlab builds it: full collision (every `*_collision` geom collides, self-collisions
-included; the 14 foot capsules condim 3, priority 1, friction 0.6, the rest condim 1), a position actuator per joint (kp, kd, force range
-+- effort, joint armature), a ground plane, and the solver options: timestep 5 ms, implicitfast, Newton with 10 iterations and 20
-line-search iterations, pyramidal cone. Visual geoms and meshes are removed: training needs none.
+The scene retains the authoritative RoboRigo bodies, inertials, joints and limits. Its reduced convex collision meshes are also the
+vertices used by imagined clearances; both collision hulls per foot use condim 3, priority 1 and the reference initial friction 0.6,
+while other colliders use condim 1. InstantAMP adds one position actuator per joint (measured kp/kd, effort range and armature), a ground
+plane, 5 ms implicitfast Newton integration and the reference domain randomization.
 
-A step:
-  1. joint target q0 + scale a - encoder bias; 4 substeps, each with the Unitree actuator's torque recomputed from the current q, qd
-  2. counter + 1; terminations: a robot that has been up in this episode ends when a termination body touches the floor with more than
-     1 N; one that has not been up ends when it is still not up after 5 s; time-out after 20 s; rewards of the final state with the
-     command the policy saw
-  3. finished envs reset: a share `reset_floor` in a not-up frame of a get-up clip (random heading, noise), the rest in a frame of the
-     walking clips; `prob_shove` of the upright resets get a kick of the root and joint velocities
-  4. the command term ticks (resampling every 3 to 8 s, heading control); a push overwrites the root's world xy velocity every 5 to 10 s;
-     the 4-frame observation history appends the new frame
-Start-up randomization: foot friction, encoder bias, torso CoM (env.py).
+A step keeps InstantAMP's sequence unchanged: noisy joint target, four physics substeps, rewards/termination, selective reset from motion
+banks, command tick and pushes, then the four-frame observation update.
 """
 
 from __future__ import annotations
@@ -35,17 +26,17 @@ from . import amp, env, resets
 from .kin import Kinematics
 from .rot import axis_angle_to_mat, mm3, mv3, quat_to_mat, tr3
 
-XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "g1_mjlab.xml")
+XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
 WORLD_FIELDS = ("body_ipos", "geom_friction")  # the model fields that differ between envs
 DIVERGED = 1e3  # |qvel| beyond this counts as a physics failure
 NCONMAX, NJMAX = 64, 640  # contact and constraint pools per world
-WALK_DIR = "data/amp/walk_run"
-FLOOR_DIR = "data/recovery/lafan1"
+WALK_DIR = "data/roborigo/gait"
+FLOOR_DIR = "data/roborigo/recovery"
 
 
 def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: int = 50) -> mujoco.MjModel:
-    """The compiled scene: the floor and the robot (prefix "robot_"), without visual geoms, meshes or sensors."""
+    """The compiled scene: floor plus RoboRigo, without visuals or sensors but with its reduced convex collision meshes."""
     world = mujoco.MjSpec()
     world.copy_during_attach = True
     o = world.option
@@ -56,8 +47,6 @@ def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: i
     robot = mujoco.MjSpec.from_file(XML)
     for g in [g for g in robot.geoms if g.contype == 0 and g.conaffinity == 0]:
         robot.delete(g)
-    for m in list(robot.meshes):
-        robot.delete(m)
     for s in list(robot.sensors):
         robot.delete(s)
     for g in robot.geoms:  # full collision
@@ -81,9 +70,9 @@ def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: i
 
 
 def collider_points(m: mujoco.MjModel, geoms, frames):
-    """Reduce geoms to points with a radius, so that a point's height over the floor minus its radius tells how far the geom is above the
-    floor: a sphere is its center, a capsule or cylinder its two end centers, a box its four bottom corners (radius 0). Returns the
-    points in their body frames, the index of each point's body in `frames`, and the radii."""
+    """Reduce colliders to points with a radius. A sphere is its center, a capsule/cylinder its end centers, a box its bottom corners and
+    a reduced convex mesh all of its unique vertices (radius 0). The same mesh is used by MuJoCo, so no separate imagined body geometry is
+    introduced. Returns points in body frames, each point's index in `frames`, and radii."""
     local, frame, radius = [], [], []
     for g in geoms:
         R = np.asarray(quat_to_mat(np.asarray(m.geom_quat[g], np.float32)))
@@ -94,6 +83,11 @@ def collider_points(m: mujoco.MjModel, geoms, frames):
             pts, r = [pos + s * size[1] * R[:, 2] for s in (1, -1)], size[0]
         elif kind == mujoco.mjtGeom.mjGEOM_BOX:
             pts, r = [pos + R @ (np.asarray([sx, sy, -1.0]) * size) for sx in (1, -1) for sy in (1, -1)], 0.0
+        elif kind == mujoco.mjtGeom.mjGEOM_MESH:
+            k = int(m.geom_dataid[g])
+            start, count = int(m.mesh_vertadr[k]), int(m.mesh_vertnum[k])
+            vertices = np.unique(np.asarray(m.mesh_vert[start:start + count], np.float32), axis=0)
+            pts, r = [pos + R @ v for v in vertices], 0.0
         else:
             raise ValueError(f"collider geom {m.geom(g).name} has unsupported type {kind}")
         local += pts
@@ -221,6 +215,7 @@ class Sim:
         self.kin = VelKinematics(m, [m.body(b).name for b in frames])
         self.site_off = np.stack([m.site_pos[m.site(f"robot_{s}_foot").id] for s in ("left", "right")]).astype(np.float32)
         self.sole_local, self.sole_frame, self.sole_radius = collider_points(m, self.foot_geoms, frames)
+        self.foot_point_counts = [len(collider_points(m, [g], frames)[0]) for g in self.foot_geoms]
         self.coll_local, self.coll_frame, self.coll_radius = collider_points(m, self.term_geoms, frames)
         self.kin_amp = Kinematics(m, [f"robot_{b}" for b in amp.KEY_BODIES])
         # contact decoding: which foot (0 / 1) a geom belongs to, the termination geoms, the floor, the robot's geoms
@@ -259,7 +254,8 @@ class Sim:
 
     def soft_contact(self, soles):
         """(N, 2) soft foot-ground contact of the imagined states: the lowest sole point of each foot near the floor."""
-        n = len(self.sole_frame) // 2
+        n = self.foot_point_counts[0]
+        assert sum(self.foot_point_counts) == soles.shape[-1]
         low = jnp.stack([soles[..., :n].min(-1), soles[..., n:].min(-1)], -1)
         return jax.nn.sigmoid((env.FOOT_CONTACT_H - low) / env.FOOT_CONTACT_SOFT)
 
