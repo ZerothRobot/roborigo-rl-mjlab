@@ -74,7 +74,7 @@
           <label class="policy-picker"><span>Checkpoint</span><select id="policy-select" disabled><option value="latest">12550 · 最新</option><option value="8550">8550 · 对照</option></select></label>
           <div class="policy-name" id="policy-name">正在读取 checkpoint…</div>
           <div class="policy-meta">
-            <span id="policy-iteration">—</span><i></i><span>288 维观测</span><i></i><span>50 Hz</span>
+            <span id="policy-iteration">—</span><i></i><span>288 维观测</span><i></i><span>200 Hz</span>
           </div>
           <div class="contract-line"><span>推理契约</span><strong>4 帧历史 · BF16 MLP · ODE Actor</strong></div>
         </section>
@@ -111,6 +111,29 @@
           </div>
           <label class="toggle-row"><span>显示原生碰撞网格<small>22 个权威 collision mesh</small></span><input id="show-collisions" type="checkbox" /><i></i></label>
           <label class="toggle-row"><span>跟随机器人<small>相机保持当前朝向</small></span><input id="follow-camera" type="checkbox" checked /><i></i></label>
+        </section>
+
+        <section class="panel-section motor-section">
+          <div class="section-heading"><h2>关节电机</h2><span id="motor-status" class="tag neutral">等待</span></div>
+          <div class="motor-summary">
+            <div><span>峰值实际扭矩</span><strong id="motor-peak-torque">—</strong><small id="motor-peak-torque-meta">复位后 · 200 Hz</small></div>
+            <div><span>峰值关节转速</span><strong id="motor-peak-speed">—</strong><small id="motor-peak-speed-meta">复位后 · 200 Hz</small></div>
+          </div>
+          <p id="motor-over-summary" class="motor-over-summary">超速 — 子步 · 实际扭矩 — 子步 · PD需求 — 子步</p>
+          <select id="motor-joint-select" class="motor-select" aria-label="选择查看关节"></select>
+          <div class="motor-detail-grid">
+            <div><span>关节角</span><strong id="motor-position">—</strong><small id="motor-position-meta">目标 —</small></div>
+            <div><span>实际转速</span><strong id="motor-velocity">—</strong><small id="motor-velocity-meta">rpm · 限值</small></div>
+            <div><span>实际扭矩</span><strong id="motor-torque">—</strong><small id="motor-torque-meta">PD需求 · 限值</small></div>
+            <div><span>机械功率</span><strong id="motor-power">—</strong><small id="motor-power-meta">峰值 —</small></div>
+          </div>
+          <div class="motor-table-wrap">
+            <table class="motor-table">
+              <thead><tr><th>关节</th><th>转速/限值</th><th>扭矩/限值</th><th>状态</th></tr></thead>
+              <tbody id="motor-table-body"></tbody>
+            </table>
+          </div>
+          <div class="motor-footer"><p>实际扭矩取 MuJoCo 关节广义力；PD需求未裁剪。速度限值仅监测，不主动限速。</p><button id="motor-reset-peaks" class="text-button">峰值清零</button></div>
         </section>
 
         <section class="panel-section telemetry-section">

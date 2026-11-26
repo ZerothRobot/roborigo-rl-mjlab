@@ -2,6 +2,7 @@ import loadMujoco from '@mujoco/mujoco';
 import mujocoWasmUrl from '@mujoco/mujoco/mujoco.wasm?url';
 import { InstantAMPPolicy } from './policy.js';
 import { ObservationHistory, observationFrame, telemetry } from './observation.js';
+import { ActuatorMonitor } from './actuator-monitor.js';
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
@@ -22,6 +23,11 @@ export class RoboRigoSimulation {
     this.history = new ObservationHistory(assets);
     this.previousAction = new Float32Array(assets.joints.length);
     this.target = new Float32Array(assets.joints.length);
+    this.demandTorque = new Float64Array(assets.joints.length);
+    this.appliedTorque = new Float64Array(assets.joints.length);
+    this.actuatorMonitor = new ActuatorMonitor(assets);
+    this.startIndex = null;
+    this.startLabel = '';
     this.command = { vx: 0.35, vy: 0, wz: 0, heading: null };
     this.time = 0;
     this.steps = 0;
@@ -73,13 +79,18 @@ export class RoboRigoSimulation {
     return simulation;
   }
 
-  randomStart(kind) {
+  randomStart(kind, stateIndex = null) {
     const entries = this.assets.starts[kind];
-    return entries[Math.floor(Math.random() * entries.length)];
+    const index = stateIndex === null ? Math.floor(Math.random() * entries.length) : stateIndex;
+    if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+      throw new Error(`Invalid ${kind} start index ${stateIndex}; expected 0…${entries.length - 1}`);
+    }
+    return { start: entries[index], index };
   }
 
-  reset(kind = 'walking') {
-    const start = kind === 'standing' ? this.assets.starts.standing : this.randomStart(kind);
+  reset(kind = 'walking', stateIndex = null) {
+    const selected = kind === 'standing' ? { start: this.assets.starts.standing, index: null } : this.randomStart(kind, stateIndex);
+    const { start } = selected;
     if (!start) throw new Error(`Unknown reset kind ${kind}`);
     this.data.qpos.set(start.qpos);
     this.data.qvel.set(start.qvel);
@@ -88,11 +99,17 @@ export class RoboRigoSimulation {
     this.mujoco.mj_forward(this.model, this.data);
     this.previousAction.fill(0);
     this.target.set(this.assets.defaultQ);
+    this.demandTorque.fill(0);
+    this.appliedTorque.fill(0);
+    this.actuatorMonitor.reset();
     this.time = 0;
     this.steps = 0;
+    this.startIndex = selected.index;
+    this.startLabel = start.label;
     this.mode = kind === 'fallen' ? 'getup' : 'walk';
     if (this.mode === 'getup') this.command = { vx: 0, vy: 0, wz: 0, heading: null };
     this.history.reset(this.data.qpos, this.data.qvel, this.previousAction, this.command);
+    this.recordActuatorState(false);
     return start.label;
   }
 
@@ -109,7 +126,9 @@ export class RoboRigoSimulation {
     const kp = this.assets.kp[joint];
     const kd = this.assets.kd[joint];
     const effort = this.assets.effort[joint];
-    let tau = clamp(kp * (this.target[joint] - q) - kd * qd, -effort, effort);
+    const demand = kp * (this.target[joint] - q) - kd * qd;
+    this.demandTorque[joint] = demand;
+    let tau = clamp(demand, -effort, effort);
     tau -= this.assets.frictionStatic[joint] * Math.tanh(qd / this.assets.frictionVelocity)
       + this.assets.frictionDynamic[joint] * qd;
     return q + (tau + kd * qd) / kp;
@@ -124,6 +143,7 @@ export class RoboRigoSimulation {
     for (let substep = 0; substep < this.assets.physics.decimation; substep++) {
       for (let i = 0; i < this.actuators.length; i++) this.data.ctrl[this.actuators[i]] = this.actuatorControl(i);
       this.mujoco.mj_step(this.model, this.data);
+      this.recordActuatorState(true, this.time + (substep + 1) * this.assets.physics.timestep);
     }
     this.time += this.assets.physics.controlDt;
     this.steps++;
@@ -137,6 +157,25 @@ export class RoboRigoSimulation {
   applyPush() {
     this.data.qvel[0] = 2 * Math.random() - 1;
     this.data.qvel[1] = 2 * Math.random() - 1;
+  }
+
+  recordActuatorState(countStep, time = this.time) {
+    for (let i = 0; i < this.appliedTorque.length; i++) {
+      this.appliedTorque[i] = this.data.qfrc_actuator[this.jointDof[i]];
+    }
+    this.actuatorMonitor.record({
+      time, qpos: this.data.qpos, qvel: this.data.qvel,
+      appliedTorque: this.appliedTorque, demandTorque: this.demandTorque, target: this.target,
+    }, this.jointQpos, this.jointDof, countStep);
+  }
+
+  actuatorTelemetry() {
+    return this.actuatorMonitor.snapshot();
+  }
+
+  clearActuatorPeaks(recordCurrent = true) {
+    this.actuatorMonitor.reset();
+    if (recordCurrent) this.recordActuatorState(false);
   }
 
   telemetry() {

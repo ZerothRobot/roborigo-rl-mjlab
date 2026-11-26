@@ -180,6 +180,10 @@ def main():
         "kp": env.KP.tolist(),
         "kd": env.KD.tolist(),
         "effort": env.EFFORT.tolist(),
+        # Authoritative roborigo.urdf <limit velocity>: 12 rad/s ankle, 24 rad/s otherwise.
+        "velocityLimit": [12.0 if "ankle" in name else 24.0 for name in env.DOF],
+        "limitSources": {"torque": "InstantAMP env.EFFORT / MJCF actuatorfrcrange",
+                         "velocity": "roborigo-description/assets/roborigo/urdf/roborigo.urdf"},
         "frictionStatic": env.FS.tolist(),
         "frictionDynamic": env.FD.tolist(),
         "frictionVelocity": env.VA,

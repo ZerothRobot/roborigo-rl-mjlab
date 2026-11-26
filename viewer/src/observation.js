@@ -76,6 +76,8 @@ export function telemetry(qpos, qvel, command) {
     vx, vy, wz: qvel[5],
     targetVx: target[0], targetVy: target[1], targetWz: target[2],
     height: qpos[2],
+    // Matches env.is_up: height > 0.6 * DEFAULT_HEIGHT / 0.78 and 1 - R[2,2] < 0.3.
+    upright: qpos[2] > 0.6 * 0.3617 / 0.78 && 2 * (qpos[4] ** 2 + qpos[5] ** 2) < 0.3,
     velocityError: Math.hypot(vx - target[0], vy - target[1]),
     yawError: Math.abs(wrapAngle(qvel[5] - target[2])),
   };

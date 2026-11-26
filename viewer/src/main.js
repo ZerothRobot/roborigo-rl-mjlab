@@ -5,6 +5,7 @@ import { TelemetryChart } from './telemetry.js';
 import { InstantAMPPolicy } from './policy.js';
 import { ViewerControls } from './controls.js';
 import { RobotDragController } from './robot-drag.js';
+import { MotorPanel } from './motor-panel.js';
 
 const $ = (id) => document.getElementById(id);
 const BASE = import.meta.env.BASE_URL;
@@ -20,6 +21,7 @@ let policy;
 let assets;
 let controls;
 let robotDrag;
+let motorPanel;
 let lastResetKind = 'walking';
 let running = false;
 let pausedByVisibility = false;
@@ -78,15 +80,16 @@ function setMode(next, reset = true) {
   if (reset && simulation) resetSimulation(mode === 'getup' ? 'fallen' : 'walking');
 }
 
-function resetSimulation(kind) {
+function resetSimulation(kind, stateIndex = null) {
   if (!simulation) return;
   lastResetKind = kind;
   mode = kind === 'fallen' ? 'getup' : 'walk';
   syncModeTabs();
   robotDrag?.cancel();
   controls?.reset();
-  const label = simulation.reset(kind);
+  const label = simulation.reset(kind, stateIndex);
   simulation.setCommand(command);
+  motorPanel?.update(simulation.actuatorTelemetry());
   accumulator = 0;
   chart.clear();
   scene?.home(simulation.data);
@@ -117,6 +120,7 @@ function updateHud(now) {
   $('yaw-error').textContent = sample.yawError.toFixed(3);
   chart.push(sample);
   controls?.updateUI();
+  motorPanel?.update(simulation.actuatorTelemetry());
   const tracking = $('tracking-state');
   if (mode === 'getup') {
     tracking.textContent = sample.upright ? '已起身' : '恢复中';
@@ -205,6 +209,10 @@ function bindControls() {
   $('standing-reset').addEventListener('click', () => resetSimulation('standing'));
   $('fallen-reset').addEventListener('click', () => resetSimulation('fallen'));
   $('push-button').addEventListener('click', () => simulation?.applyPush());
+  $('motor-reset-peaks').addEventListener('click', () => {
+    simulation?.clearActuatorPeaks();
+    motorPanel?.update(simulation?.actuatorTelemetry());
+  });
   $('show-collisions').addEventListener('change', (event) => scene?.showCollisions(event.target.checked));
   $('follow-camera').addEventListener('change', (event) => { if (scene) scene.follow = event.target.checked; });
   $('policy-select').addEventListener('change', (event) => selectPolicy(event.target.value));
@@ -240,6 +248,8 @@ async function start() {
     $('policy-select').disabled = false;
     simulation = await RoboRigoSimulation.create(assets, policy, assetUrl, (fraction, text) => progress(0.05 + fraction * 0.62, text));
     simulation.setCommand(command);
+    motorPanel = new MotorPanel($, assets);
+    motorPanel.update(simulation.actuatorTelemetry());
     scene = await RoboRigoScene.create($('viewport'), assets, simulation.model, assetUrl, (fraction, text) => progress(0.68 + fraction * 0.3, text));
     robotDrag = new RobotDragController(scene, simulation, setNotice);
     robotDrag.install();
@@ -253,6 +263,7 @@ async function start() {
       selectPolicy,
       reset: resetSimulation,
       setCommand: updateCommand,
+      actuatorTelemetry: () => simulation.actuatorTelemetry(),
       pause: () => { if (running) togglePause(); },
       resume: () => { if (!running) togglePause(); },
       get running() { return running; },

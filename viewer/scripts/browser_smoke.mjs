@@ -9,7 +9,10 @@ import assert from 'node:assert/strict';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const viewerRoot = fileURLToPath(new URL('../', import.meta.url));
 const tmpRoot = path.join(viewerRoot, '.tmp');
+const actuatorReportPath = path.join(viewerRoot, 'reports', 'actuator-fallen-12550.json');
+const motorScreenshotPath = path.join(tmpRoot, 'actuator-panel.png');
 await mkdir(tmpRoot, { recursive: true });
+await mkdir(path.dirname(actuatorReportPath), { recursive: true });
 const chrome = [
   process.env.CHROME_PATH,
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -233,10 +236,129 @@ try {
   assert.ok(Math.hypot(...dragAfter.impulse) > 0.05, 'drag release must apply a nonzero impulse');
   for (let axis = 0; axis < 3; axis += 1) assert.ok(Math.abs(dragAfter.qvel[axis] - (dragTarget.qvel[axis] + dragAfter.impulse[axis])) < 1e-6, `qvel impulse mismatch on axis ${axis}`);
   metrics.interactions = { keyboard, keyboardReleased, leftStick, leftStickReleased, rightStick, dragDuring, dragAfter };
-  await evaluate(`(() => { const app = window.__ROBORIGO__; app.reset('standing'); for (let i = 0; i < 50; i++) app.simulation.policyStep(); app.scene.sync(app.simulation.data, app.command); app.scene.render(); })()`);
+  const actuatorRun = await evaluate(`(() => {
+    const app = window.__ROBORIGO__;
+    app.pause();
+    const episodes = [];
+    let forceError = 0;
+    for (let index = 0; index < app.assets.starts.fallen.length; index++) {
+      app.reset('fallen', index);
+      app.setCommand({ vx: 0, vy: 0, wz: 0 });
+      const initial = app.actuatorTelemetry();
+      const initialRoot = app.simulation.telemetry();
+      app.simulation.clearActuatorPeaks(false);
+      for (let step = 0; step < 400; step++) app.simulation.policyStep();
+      const final = app.actuatorTelemetry();
+      const finalRoot = app.simulation.telemetry();
+      for (let joint = 0; joint < app.assets.joints.length; joint++) {
+        forceError = Math.max(forceError, Math.abs(
+          app.simulation.data.qfrc_actuator[app.simulation.jointDof[joint]]
+          - app.simulation.data.actuator_force[app.simulation.actuators[joint]]
+        ));
+      }
+      episodes.push({ index, label: app.simulation.startLabel, initialRoot, initial, finalRoot, final });
+    }
+    return { episodes, forceError, rowCount: document.querySelectorAll('#motor-table-body tr').length,
+      policy: { label: app.policy.manifest.label, iteration: app.policy.manifest.iteration },
+      limitSources: app.assets.limitSources };
+  })()`);
+  assert.equal(actuatorRun.episodes.length, 8, 'all eight fallen initial states must be evaluated');
+  assert.equal(actuatorRun.rowCount, 21, 'the motor panel must expose all 21 joints');
+  assert.ok(actuatorRun.forceError < 1e-6, `qfrc_actuator / actuator_force mismatch ${actuatorRun.forceError}`);
+  for (const episode of actuatorRun.episodes) {
+    assert.equal(episode.final.samples, 1600, `missing physics samples for fallen start ${episode.index}`);
+    assert.ok(episode.final.joints.every((joint) => ['peakTorque', 'peakDemandTorque', 'peakSpeed', 'peakPower'].every((key) => Number.isFinite(joint[key]))),
+      `non-finite actuator metric in fallen start ${episode.index}`);
+  }
+  const peakAcross = (field, limitField) => {
+    let best = null;
+    for (const episode of actuatorRun.episodes) {
+      for (const joint of episode.final.joints) {
+        if (!best || joint[field] > best.value) best = {
+          value: joint[field], time: joint[`${field}Time`], joint: joint.name,
+          startIndex: episode.index, startLabel: episode.label,
+          limit: joint[limitField], utilization: joint[field] / joint[limitField],
+        };
+      }
+    }
+    return best;
+  };
+  const utilizationAcross = (field, limitField) => {
+    let best = null;
+    for (const episode of actuatorRun.episodes) {
+      for (const joint of episode.final.joints) {
+        const utilization = joint[field] / joint[limitField];
+        if (!best || utilization > best.utilization) best = {
+          value: joint[field], time: joint[`${field}Time`], joint: joint.name,
+          startIndex: episode.index, startLabel: episode.label,
+          limit: joint[limitField], utilization,
+        };
+      }
+    }
+    return best;
+  };
+  const aggregate = {
+    torque: peakAcross('peakTorque', 'effortLimit'),
+    demandTorque: peakAcross('peakDemandTorque', 'effortLimit'),
+    speed: peakAcross('peakSpeed', 'velocityLimit'),
+    torqueUtilization: utilizationAcross('peakTorque', 'effortLimit'),
+    demandTorqueUtilization: utilizationAcross('peakDemandTorque', 'effortLimit'),
+    speedUtilization: utilizationAcross('peakSpeed', 'velocityLimit'),
+    episodesWithTorqueOver: actuatorRun.episodes.filter((episode) => episode.final.summary.overSteps.torque > 0).map((episode) => episode.index),
+    episodesWithSpeedOver: actuatorRun.episodes.filter((episode) => episode.final.summary.overSteps.speed > 0).map((episode) => episode.index),
+    episodesWithDemandOver: actuatorRun.episodes.filter((episode) => episode.final.summary.overSteps.demand > 0).map((episode) => episode.index),
+    totalOverSteps: actuatorRun.episodes.reduce((sum, episode) => ({
+      torque: sum.torque + episode.final.summary.overSteps.torque,
+      speed: sum.speed + episode.final.summary.overSteps.speed,
+      demand: sum.demand + episode.final.summary.overSteps.demand,
+    }), { torque: 0, speed: 0, demand: 0 }),
+    totalOverSeconds: actuatorRun.episodes.reduce((sum, episode) => ({
+      torque: sum.torque + episode.final.summary.overSeconds.torque,
+      speed: sum.speed + episode.final.summary.overSeconds.speed,
+      demand: sum.demand + episode.final.summary.overSeconds.demand,
+    }), { torque: 0, speed: 0, demand: 0 }),
+  };
+  const actuatorReport = {
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    policy: actuatorRun.policy,
+    protocol: { starts: 8, policyStepsPerStart: 400, physicsSubstepsPerStart: 1600,
+      controlDt: 0.02, physicsTimestep: 0.005, durationSecondsPerStart: 8,
+      initialStateHandling: 'The t=0 keyframe is saved separately; peaks are cleared before the 8 s controlled recovery.' },
+    definitions: {
+      torque: 'MuJoCo qfrc_actuator at each joint DOF; output-shaft generalized torque in N m.',
+      demandTorque: 'Unclipped kp * (target - q) - kd * qd at the same physics substep, in N m.',
+      speed: 'Absolute MuJoCo joint qvel in rad/s; rpm is also exposed in the viewer API.',
+      overSteps: 'Number of 5 ms physics substeps with at least one joint beyond its threshold.',
+    },
+    limitSources: actuatorRun.limitSources,
+    qfrcVersusActuatorForceMaxError: actuatorRun.forceError,
+    aggregate,
+    episodes: actuatorRun.episodes,
+  };
+  await writeFile(actuatorReportPath, `${JSON.stringify(actuatorReport, null, 2)}\n`);
+  metrics.actuatorFallen = {
+    aggregate,
+    episodes: actuatorRun.episodes.map((episode) => ({
+      index: episode.index, label: episode.label,
+      rootHeight: episode.finalRoot.height, upright: episode.finalRoot.upright,
+      initialPeaks: episode.initial.summary.peaks,
+      peaks: episode.final.summary.peaks,
+      overSteps: episode.final.summary.overSteps, overSeconds: episode.final.summary.overSeconds,
+    })),
+    report: actuatorReportPath,
+  };
+  await delay(180);
+  await evaluate(`(() => { const app = window.__ROBORIGO__; app.scene.sync(app.simulation.data, app.command); app.scene.render();
+    const panel = document.querySelector('.control-panel'); const section = document.querySelector('.motor-section');
+    panel.scrollTop = section.offsetTop - panel.offsetTop; })()`);
+  const motorScreenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+  await writeFile(motorScreenshotPath, Buffer.from(motorScreenshot.data, 'base64'));
+  await evaluate(`(() => { document.querySelector('.control-panel').scrollTop = 0; const app = window.__ROBORIGO__;
+    app.reset('standing'); for (let i = 0; i < 50; i++) app.simulation.policyStep(); app.scene.sync(app.simulation.data, app.command); app.scene.render(); })()`);
   const screenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
-  report = { ok: runtimeErrors.length === 0, url, ...metrics, runtimeErrors, screenshot: screenshotPath };
+  report = { ok: runtimeErrors.length === 0, url, ...metrics, runtimeErrors, screenshot: screenshotPath, motorScreenshot: motorScreenshotPath };
   await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   assert.deepEqual(runtimeErrors, [], 'Browser console/runtime errors were reported.');
   console.log(JSON.stringify(report, null, 2));

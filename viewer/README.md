@@ -26,12 +26,23 @@ npm run dev
 打开 <http://127.0.0.1:32643>。
 
 ```powershell
-npm test            # 13 项：策略、观测、网格、键盘／摇杆／手柄／拖拽契约
-npm run test:browser # 真实 Chrome：物理、渲染、双策略及真实键鼠交互验收
+npm test            # 14 项：策略、观测、网格、控制、拖拽及电机限值契约
+npm run test:browser # 真实 Chrome：交互回归 + 8 个倒地起点各 8 秒电机评测
 npm run build       # 生产构建到 viewer/dist
 ```
 
-浏览器测试要求本机有 Chrome／Edge，也可用 `CHROME_PATH` 指定浏览器。报告与截图写入 `viewer/.tmp/browser-smoke.json` 和 `viewer-smoke.png`。
+浏览器测试要求本机有 Chrome／Edge，也可用 `CHROME_PATH` 指定浏览器。报告与截图写入 `viewer/.tmp/browser-smoke.json` 和 `viewer-smoke.png`；12550 策略的 8 组倒地逐关节电机报告写入 `viewer/reports/actuator-fallen-12550.json`，电机面板截图写入 `.tmp/actuator-panel.png`。
+
+## 关节电机与限值
+
+- 右侧“关节电机”面板显示 21 个关节的角度、目标角、实际转速／rpm、实际扭矩、未裁剪 PD 需求扭矩、机械功率、峰值和超限状态；“峰值清零”可重新统计当前工况。
+- 每个 **5 ms 物理子步（200 Hz）**都记录，避免漏掉 50 Hz 控制周期内的瞬时冲击。实际扭矩取 MuJoCo `qfrc_actuator` 的关节广义力，需求扭矩为 `kp * (target - q) - kd * qd`；浏览器回归同时验证 `qfrc_actuator` 与 `actuator_force` 的一致性。
+- 扭矩阈值来自 `env.EFFORT`／MJCF `actuatorfrcrange`；转速阈值来自权威 `roborigo.urdf`：踝关节 `12 rad/s`，其余关节 `24 rad/s`。
+- 当前训练没有实测 torque-speed 曲线，也没有主动关节限速；超速标记是监测结果，不代表物理中已经施加了限速。实际扭矩受执行器裁剪，PD 需求可能仍超过限值，两种状态分别显示。
+- 调试接口：`window.__ROBORIGO__.actuatorTelemetry()` 返回完整快照；`window.__ROBORIGO__.reset('fallen', 0)` 可确定性选择第 1 个倒地起点，索引范围为 `0…7`。
+- 自动评测对 8 个起点分别保存初始 keyframe，再清零峰值并运行 400 个策略周期（8 秒、1600 个物理子步）；报告保留每个关节的峰值、峰值时刻和超限子步数。
+- 本次 12550 实测的 8 组均恢复 upright。实际扭矩超限为 `0` 个子步，峰值 `25 N·m` 已触及执行器上限；PD 需求在 `8/8` 组超限，绝对峰值 `210.82 N·m`，最高相对限值 `8.81×`。
+- 转速在 `7/8` 组超限，累计任意关节超速 `0.235 s`（8 组求和）。最大绝对转速为右臂 yaw `26.80 rad/s / 24`；最坏相对值为 `fallAndGetUp_origo_06` 右踝 pitch `20.83 rad/s / 12`，超限 `73.57%`。这些是模型限值监测结果，不等同于实机安全认证。
 
 ## 交互
 
@@ -80,7 +91,9 @@ InstantAMP checkpoint 不需要 ONNX。导出器生成 float32 tensor binary、m
 | `src/controls.js` | 持续键盘、双摇杆、输入源优先级、速度限幅和手柄轮询 |
 | `src/gamepad.js` | 手柄选择、轴位推断、死区和设备名称 |
 | `src/robot-drag.js` | 机器人 Raycast、拖拽箭头与根世界系速度冲量 |
-| `src/simulator.js` | MuJoCo VFS、物理循环、执行器公式、reset／push |
+| `src/simulator.js` | MuJoCo VFS、物理循环、执行器公式、reset／push、200 Hz 电机采样 |
+| `src/actuator-monitor.js` | 21 关节实际／需求扭矩、转速、功率、峰值和超限统计 |
+| `src/motor-panel.js` | 关节电机明细、21 行状态表和超限 UI |
 | `src/observation.js` | 72 维单帧、4 帧历史、坐标变换、追踪指标 |
 | `src/policy.js` | 无依赖 BF16 MLP 和 ODE Actor |
 | `src/scene.js` | 原生 STL、材质、碰撞线框、相机与灯光 |

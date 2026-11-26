@@ -74,4 +74,7 @@ test('body-frame commands, heading control and world-to-heading telemetry agree 
   assert.ok(Math.abs(sample.vx - 0.1) < 1e-12);
   assert.ok(Math.abs(sample.vy + 0.4) < 1e-12);
   assert.ok(sample.velocityError < 1e-12);
+  assert.equal(sample.upright, true);
+  qpos[2] = 0.1;
+  assert.equal(telemetry(qpos, qvel, bodyTarget).upright, false);
 });
