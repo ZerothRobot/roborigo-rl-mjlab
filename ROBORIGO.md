@@ -31,18 +31,17 @@ JAX_PLATFORMS=cpu python -m pytest tests -q
 python tools/check_heads.py --n 1024 --steps 100
 ```
 
-Local and remote Linux validation: 10 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover native mesh hashes and visual/collision counts, the requested command envelope, actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, exclusion of the persistent source knee/foot overlaps across both motion banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update. On the RTX 4090, the native `check_heads --n 1024 --steps 100` run completed with 99.79% real/imagined termination agreement and zero maximum difference for tracking and joint-limit terms.
+Local and remote Linux validation: 11 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover native mesh hashes and visual/collision counts, the requested command envelope, independent ordinary/CCD contact budgets, actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, exclusion of the persistent source knee/foot overlaps across both motion banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update. On the RTX 4090, the native `check_heads --n 1024 --steps 100` run completed with 99.79% real/imagined termination agreement and zero maximum difference for tracking and joint-limit terms.
 
 ## Train
 
 ```bash
 python -m pip install -r requirements.txt
 # RTX 4090 24 GiB, native assets and requested command envelope:
-# 2560 and 2048 exhausted memory in Warp's native CCD scratch allocation.
-# The running 1536-environment configuration passed full JIT and policy updates.
-python -m instantamp.train --log_dir runs/roborigo-4090-e1536-native-2h --minutes 120 --num_envs 1536 --imag_remat full
+# Keep all 64 ordinary contacts per world; bound only the independent CCD scratch pool.
+python -m instantamp.train --log_dir runs/roborigo-4090-e4096-native-ccd16-2h --minutes 120 --num_envs 4096 --nccdmax 16 --imag_remat full
 ```
 
-The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. Full imagination rematerialization and 2560 environments are the initial native-mesh configuration; the earlier reduced-mesh run fitted at this setting, while 4096, 3584 and 3072 environments exhausted GPU memory during startup. The unmodified upstream defaults (`4096`, `imag_remat=none`) remain available for GPUs with more memory. Checkpoints are written under the run's `ckpt` directory every two minutes.
+The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. `nconmax=64` remains unchanged, while `nccdmax=16` sizes Warp's independent CCD scratch pool instead of implicitly setting it to 64 per world. CCD overflow is accumulated across all four physics substeps and reported in training logs; `nccdmax=0` preserves the original allocation behavior. This capacity change is validated by overflow and aggregate contact checks, not by a claim of bitwise trajectory equality: native GPU contact reduction is not bitwise deterministic even between identical-capacity simulator instances. The 4096-environment native run reached iteration 600 with zero CCD overflow, about 9.06 GiB GPU memory and 2.953 iterations/s (12,096 environment steps/s) over the matched 250–600 interval. Full imagination rematerialization remains enabled. Checkpoints are written under the run's `ckpt` directory every two minutes.
 
 The earlier `roborigo-4090-e2560` run predates the native geometry, requested command envelope and two contact exclusions, and is retained only as a comparison baseline. Its full checkpoint contains a world model and optimizer state learned under different contact and command dynamics, so the native run starts cleanly rather than resuming that state.

@@ -60,7 +60,7 @@ def rollout(run, ckpt, n, seconds, seed):
     cfg = json.load(open(os.path.join(run, "config.json")))
     pi, norm, ode = load(ckpt)
     sim = Sim(n, cfg.get("nconmax", 64), cfg.get("njmax", 640), cfg["walk_dir"], cfg["floor_dir"], True, seed, cfg["reset_floor"],
-              cfg["prob_shove"], bool(cfg["push"]))  # fmt: skip
+              cfg["prob_shove"], bool(cfg["push"]), nccdmax=cfg.get("nccdmax", 0))  # fmt: skip
 
     @jax.jit
     def go(s, key):

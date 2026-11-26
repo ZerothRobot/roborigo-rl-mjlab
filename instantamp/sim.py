@@ -36,6 +36,15 @@ WALK_DIR = "data/roborigo/gait"
 FLOOR_DIR = "data/roborigo/recovery"
 
 
+def contact_budget(num_envs: int, nconmax: int, nccdmax: int = 0):
+    """Global ordinary/CCD contact capacities; nccdmax=0 preserves Warp's default naccdmax=naconmax."""
+    if num_envs <= 0 or nconmax <= 0:
+        raise ValueError("num_envs and nconmax must be positive")
+    if nccdmax < 0 or nccdmax > nconmax:
+        raise ValueError("nccdmax must be in [0, nconmax]")
+    return num_envs * nconmax, num_envs * (nccdmax or nconmax)
+
+
 def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: int = 50) -> mujoco.MjModel:
     """The compiled scene: floor plus RoboRigo's native visuals and collision meshes, without sensors."""
     world = mujoco.MjSpec()
@@ -202,10 +211,11 @@ def load_bank(directory: str):
 class Sim:
     def __init__(self, num_envs: int = 4096, nconmax: int = NCONMAX, njmax: int = NJMAX, walk_dir: str = WALK_DIR,
                  floor_dir: str = FLOOR_DIR, random_start: bool = True, seed: int = 0, reset_floor: float = 0.2,
-                 prob_shove: float = 0.0, push: bool = True, physics: bool = True):  # fmt: skip
+                 prob_shove: float = 0.0, push: bool = True, physics: bool = True, nccdmax: int = 0):  # fmt: skip
         """physics=False: everything but MuJoCo Warp's model and data (no GPU): the scene, kinematics, reset banks and `_fresh`, for
-        checks on the CPU."""
+        checks on the CPU. nccdmax is a per-world CCD budget; zero preserves the original naccdmax=naconmax allocation."""
         self.N, self.random_start, self.seed = num_envs, random_start, seed
+        self.naconmax, self.naccdmax = contact_budget(num_envs, nconmax, nccdmax)
         self.reset_floor, self.prob_shove, self.push = reset_floor, prob_shove, push
         self.m = m = build_scene()
         assert m.nu == env.J and m.nq == 7 + env.J
@@ -247,7 +257,7 @@ class Sim:
 
         quiet = int(self.mx.opt._impl.warn_overflow) & ~int(mjw.OverflowType.ITERATIONS) & ~int(mjw.OverflowType.LS_ITERATIONS)
         self.mx = self.mx.tree_replace({"opt._impl.warn_overflow": quiet})
-        self.dx = mjx.make_data(m, impl="warp", naconmax=num_envs * nconmax, njmax=njmax)
+        self.dx = mjx.make_data(m, impl="warp", naconmax=self.naconmax, naccdmax=self.naccdmax, njmax=njmax)
         self.axes = jax.tree.map(lambda _: None, self.mx).tree_replace({k: 0 for k in WORLD_FIELDS})
 
     # ------------------------------------------------------------------ geometry shared with imagination
@@ -376,13 +386,14 @@ class Sim:
         step = jax.vmap(lambda m_, d, c: mjx.step(m_, d.replace(ctrl=c)), in_axes=(self.axes, 0, 0))
 
         def sub(carry, _):
-            d, hits = carry
+            d, hits, overflow = carry
             d = step(mx, d, env.actuator_ctrl(d.qpos[:, self.qa], d.qvel[:, self.va], target))
             found, hit, touch = self.contact_stats(d)
-            return (d, hits + hit), (found, touch)
+            overflow = jnp.bitwise_or(overflow, jnp.bitwise_or.reduce(d._impl.overflow))
+            return (d, hits + hit, overflow), (found, touch)
 
-        (data, hits), (found, touch) = jax.lax.scan(sub, (data, jnp.zeros((self.N,))), None, length=env.DECIMATION)
-        return data, found[-1], hits, touch[-1]
+        (data, hits, overflow), (found, touch) = jax.lax.scan(sub, (data, jnp.zeros((self.N,)), jnp.zeros((), jnp.int32)), None, length=env.DECIMATION)
+        return data, found[-1], hits, touch[-1], overflow
 
     # ------------------------------------------------------------------ one policy step
     def step(self, s: State, action, clean=None):
@@ -390,7 +401,7 @@ class Sim:
         key, k_reset, k_cmd, k_obs, k_push, k_push_at = jax.random.split(s.key, 6)
         a = action.astype(jnp.float32)
         target = env.joint_target(a, s.world.bias)
-        data, contact, hits, touch = self.physics(s.world, s.data, target)
+        data, contact, hits, touch, overflow = self.physics(s.world, s.data, target)
         S0, S1 = unflatten(s.data.qpos, s.data.qvel), unflatten(data.qpos, data.qvel)
         t = s.t + 1
         v = self.view_state(S1)
@@ -409,6 +420,7 @@ class Sim:
         stats = {"reward": reward.mean(), "done": fin.sum(), "terminated": terminated.sum().astype(jnp.float32), "len_sum": (fin * t).sum(),
                  "rew_sums": (fin[:, None] * ep_sums).sum(0) / env.EPISODE_S, "diverged": diverged.sum().astype(jnp.float32),
                  "nacon": data._impl.nacon[0] / data._impl.contact__dist.shape[0],
+                 "overflow_ccd": ((overflow & 16) != 0).astype(jnp.float32),
                  "term_geom": (((v.clearance.min(-1) < 0) == terminated) | diverged | ~s.was_up).mean(),  # imagination's geometric termination agrees
                  "down_done": (fin * s.down).sum(), "down_up": (fin * s.down * was_up1).sum(), "up_frac": was_up1.mean(),
                  "self_hits": hits.mean(), "foot_contact": contact.mean()}  # fmt: skip

@@ -21,9 +21,10 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--n", type=int, default=1024)
     p.add_argument("--steps", type=int, default=100)
+    p.add_argument("--nccdmax", type=int, default=0)
     a = p.parse_args()
     N = a.n
-    sim = Sim(num_envs=N, prob_shove=0.2)
+    sim = Sim(num_envs=N, prob_shove=0.2, nccdmax=a.nccdmax)
     s = sim.init(jax.random.PRNGKey(1))
     step = jax.jit(sim.step)
 

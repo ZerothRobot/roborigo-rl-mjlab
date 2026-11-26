@@ -67,6 +67,7 @@ class Config:
     # environment (sim.py)
     num_envs: int = 4096
     nconmax: int = 64  # contacts per world (self-collisions included)
+    nccdmax: int = 0  # CCD contacts per world; 0 preserves naccdmax=nconmax, positive values require overflow validation
     njmax: int = 640  # constraint rows per world
     walk_dir: str = "data/roborigo/gait"  # walking clips: reset frames of the upright starts
     floor_dir: str = "data/roborigo/recovery"  # get-up clips: their not-up frames are the floor starts
@@ -155,7 +156,7 @@ class InstantAMP:
     def __init__(self, cfg: Config):
         self.cfg = c = cfg
         set_jax(c.jax_cache)
-        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push))
+        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push), nccdmax=c.nccdmax)
         self.J = self.JS = env.J  # joints (actions, targets) and the world model's q, qd
         self.ode = bool(c.ode)
         self.ode_dmax = c.ode_dmax if c.ode_dmax > 0 else None
@@ -682,7 +683,8 @@ def main(argv=None):
     xs = InstantAMP(cfg)
     carry = xs.init(jax.random.PRNGKey(cfg.seed))
     print(f"[instantamp] {cfg.num_envs} envs, world-model input {xs.wm_in}, actor input {env.OBS_DIM}, "
-          f"buffer {sum(v.nbytes for v in jax.tree.leaves(carry['buf'])) / 2**30:.2f} GiB, device {jax.devices()[0]}", flush=True)  # fmt: skip
+          f"buffer {sum(v.nbytes for v in jax.tree.leaves(carry['buf'])) / 2**30:.2f} GiB, "
+          f"contacts {xs.sim.naconmax}, CCD {xs.sim.naccdmax}, device {jax.devices()[0]}", flush=True)  # fmt: skip
     t_c = time.time()
     progs = xs.compile_programs(carry)
     print(f"[instantamp] compile {time.time() - t_c:.0f} s, start-up {time.time() - t_launch:.0f} s", flush=True)
@@ -709,7 +711,7 @@ def main(argv=None):
         rew = np.sum([x["rew_sums"] for x in cs], 0) / n_done
         st = {"ep_len": sum(float(x["len_sum"]) for x in cs) / n_done, "done": n_done, "fell": sum(float(x["terminated"]) for x in cs) / n_done,
               **{f"rew_{k}": float(v) for k, v in zip(env.TERMS, rew)},
-              **{k: float(np.mean([x[k] for x in cs])) for k in ("reward", "nacon", "nonfinite_env", "up_frac", "term_geom", "self_hits", "foot_contact")},
+              **{k: float(np.mean([x[k] for x in cs])) for k in ("reward", "nacon", "overflow_ccd", "nonfinite_env", "up_frac", "term_geom", "self_hits", "foot_contact")},
               **{k: sum(float(x[k]) for x in cs) for k in ("diverged", "down_done", "down_up", "pushes")},
               **{k: float(np.mean([x[k] for x in ls])) for k in ls[0]}, **{k: float(v) for k, v in ev.items()}}  # fmt: skip
         train_s = time.time() - t0
@@ -725,6 +727,7 @@ def main(argv=None):
               + (f" | V end {st['v_end']:.2f} loss {st['vloss']:.4f}" if xs.use_critic else "")
               + (f" | ppo clip {st['ppo_clipfrac']:.2f} |logr| {st['ppo_logr']:.2f} gn {st['ppo_gn']:.3f} r {st['ppo_r']:.4f} cos bptt {st['ppo_cos_bp']:.3f} halves {st['ppo_cos_half']:.3f}" if xs.ppo else "")
               + (f" | gated wm {st['wm_gated']:.2f} gn {st['gn_gated']:.2f}" if st["wm_gated"] or st["gn_gated"] else "")
+              + (f" | CCD OVERFLOW {st['overflow_ccd']:.2f}" if st["overflow_ccd"] else "")
               + (f" | diverged {st['diverged']:.0f}" if st["diverged"] else ""), flush=True)  # fmt: skip
         prev_s, prev_env = train_s, env_steps
         if train_s - last_ckpt >= 60 * cfg.ckpt_minutes or train_s >= 60 * cfg.minutes:

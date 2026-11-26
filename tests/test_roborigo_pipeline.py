@@ -13,7 +13,7 @@ import pytest
 from instantamp import amp, critic, env, nets
 from instantamp.getup_amp import GetupDemos
 from instantamp.rot import quat_to_mat
-from instantamp.sim import Sim, native_hull_vertices
+from instantamp.sim import Sim, contact_budget, native_hull_vertices
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +64,13 @@ def test_reset_banks_and_amp_windows(sim):
     assert getup.n_windows > 0
     down = getup.sample(jax.random.PRNGKey(3), 8)
     assert down.shape == (8, 10, 60) and bool(jnp.isfinite(down).all())
+
+
+def test_ccd_budget_is_independent_and_backwards_compatible():
+    assert contact_budget(4096, 64) == (262144, 262144)
+    assert contact_budget(4096, 64, 16) == (262144, 65536)
+    with pytest.raises(ValueError):
+        contact_budget(4096, 64, 65)
 
 
 def test_native_assets_and_command_envelope(sim):

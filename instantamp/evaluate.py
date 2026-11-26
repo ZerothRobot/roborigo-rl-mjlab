@@ -42,7 +42,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     cfg = json.load(open(os.path.join(a.run, "config.json")))
     sim = Sim(a.n, cfg.get("nconmax", 64), cfg.get("njmax", 640), cfg["walk_dir"], cfg["floor_dir"], True, 123, cfg["reset_floor"], cfg["prob_shove"],
-              bool(cfg["push"]))  # fmt: skip
+              bool(cfg["push"]), nccdmax=cfg.get("nccdmax", 0))  # fmt: skip
     ckpts = sorted(glob.glob(os.path.join(a.run, "ckpt", "*.npz")))
     if a.last:
         ckpts = ckpts[-a.last :]
