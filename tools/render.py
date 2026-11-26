@@ -35,7 +35,8 @@ W, H, FPS = 640, 400, 25
 def visual_model():
     assert os.path.isdir(MESH_DIR), "no meshes in assets/meshes: run bash tools/download_meshes.sh"
     spec = mujoco.MjSpec.from_file(XML)
-    spec.meshdir = MESH_DIR
+    if os.path.basename(XML) == "g1_mjlab.xml":
+        spec.meshdir = MESH_DIR  # RoboRigo's self-contained MJCF already uses meshes/<name>.stl.
     for k in list(spec.keys):
         spec.delete(k)
     tex = spec.add_texture(name="grid", type=mujoco.mjtTexture.mjTEXTURE_2D, builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,
