@@ -98,9 +98,19 @@ def test_native_assets_and_command_envelope(sim):
     for filename, expected in manifest["mesh_sha256"].items():
         assert hashlib.sha256((ROOT / "assets/roborigo/meshes" / filename).read_bytes()).hexdigest() == expected
 
-    np.testing.assert_allclose(env.CMD_RANGE, [[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]])
+    np.testing.assert_allclose(env.CMD_RANGE, [[-0.8, 0.8], [-0.6, 0.6], [-0.8, 0.8]])
     cmd = env.sample_cmd(jax.random.PRNGKey(123), 256)
     assert bool(jnp.all(cmd.vel >= env.CMD_RANGE[:, 0]) and jnp.all(cmd.vel <= env.CMD_RANGE[:, 1]))
+    scaled = env.sample_cmd(jax.random.PRNGKey(123), 256, env.SPEED_STAGES[0])
+    bound = env.CMD_RANGE * env.SPEED_STAGES[0][:, None]
+    assert bool(jnp.all(scaled.vel >= bound[:, 0]) and jnp.all(scaled.vel <= bound[:, 1]))
+    np.testing.assert_allclose(np.asarray(scaled.scale), env.SPEED_STAGES[0])
+    low = env.sample_cmd(jax.random.PRNGKey(124), 2, env.SPEED_STAGES[0])
+    full = env.sample_cmd(jax.random.PRNGKey(125), 2)
+    merged = env.where_cmd(jnp.array([True, False]), low, full)
+    np.testing.assert_allclose(np.asarray(merged.scale), env.SPEED_STAGES[0])
+    assert env.curriculum_level({"reward": 0.0, "up_frac": 0.0, "ep_len": 0.0}) == 0
+    assert env.curriculum_level({"reward": 0.025, "up_frac": 0.99, "ep_len": 1000}) == len(env.SPEED_STAGES) - 1
 
 
 def test_persistent_source_knee_foot_contacts_are_excluded(sim):

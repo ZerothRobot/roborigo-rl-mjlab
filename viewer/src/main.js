@@ -11,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 const BASE = import.meta.env.BASE_URL;
 const assetUrl = (path) => `${BASE}robot/${path}`;
 const POLICY_URLS = { latest: `${BASE}policy/latest.json`, 8550: `${BASE}policy/8550/latest.json` };
-const COMMAND_RANGES = { vx: [-1.0, 1.0], vy: [-1.0, 1.0], wz: [-1.0, 1.0] };
+const COMMAND_RANGES = { vx: [-0.8, 0.8], vy: [-0.6, 0.6], wz: [-0.8, 0.8] };
 const DEFAULT_NOTICE = '拖拽机器人施加冲量 · 拖动空白旋转视角 · 滚轮缩放';
 const command = { vx: 0, vy: 0, wz: 0 };
 const chart = new TelemetryChart($('telemetry-chart'));

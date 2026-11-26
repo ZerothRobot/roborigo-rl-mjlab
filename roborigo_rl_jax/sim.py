@@ -370,7 +370,7 @@ class Sim:
         qpos, qvel, was_up = self._fresh(kf, s.world)
         on = done[:, None]
         d = s.data.replace(qpos=jnp.where(on, qpos, s.data.qpos), qvel=jnp.where(on, qvel, s.data.qvel), qacc_warmstart=jnp.where(on, 0.0, s.data.qacc_warmstart))
-        cmd = env.where_cmd(done, env.sample_cmd(kc, self.N), s.cmd)
+        cmd = env.where_cmd(done, env.sample_cmd(kc, self.N, s.cmd.scale), s.cmd)
         return s._replace(data=d, a_last=jnp.where(on, 0.0, s.a_last), a_ode=jnp.where(on, 0.0, s.a_ode), cmd=cmd, t=jnp.where(done, 0, s.t),
                           was_up=jnp.where(done, was_up, s.was_up), down=jnp.where(done, ~was_up, s.down), push_t=jnp.where(done, 0, s.push_t),
                           push_at=jnp.where(done, self._push_interval(kp), s.push_at), ep_sums=jnp.where(on, 0.0, s.ep_sums))  # fmt: skip
@@ -381,7 +381,7 @@ class Sim:
         world = self.world(k_world)
         data = jax.vmap(lambda q: self.dx.replace(qpos=q))(jnp.zeros((N, self.m.nq), jnp.float32))
         z, zi, zb = jnp.zeros((N,), jnp.float32), jnp.zeros((N,), jnp.int32), jnp.zeros((N,), bool)
-        cmd = env.Cmd(jnp.zeros((N, 3)), z, zb, zb, z)
+        cmd = env.Cmd(jnp.zeros((N, 3)), z, zb, zb, z, jnp.ones(3, jnp.float32))
         s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)), zi, jnp.ones((N,), bool),
                   jnp.zeros((N,), bool), zi, zi, jnp.zeros((N, len(env.TERMS))), key)  # fmt: skip
         s = self._reset(s, jnp.ones((N,), bool), k_reset)

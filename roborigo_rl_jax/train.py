@@ -105,7 +105,8 @@ class Config:
     lam: float = 0.95
     critic_hidden: str = "512,512,256"
     # schedule
-    minutes: float = 30.0  # training time (compilation not included)
+    minutes: float = 600.0  # training time (compilation not included): 10 h default for the curriculum run
+    curriculum: int = 1  # 1: raise speed/terrain stages from survival and reward gates; 0: keep the initial envelope
     env_steps: int = 1  # simulator steps of all envs per iteration
     buffer_steps: int = 200  # replay buffer length (steps of all envs)
     warmup_steps: int = 32
@@ -203,7 +204,9 @@ class RoboRigoRL:
                  "pi": pi, "avg": jax.tree.map(jnp.copy, pi), "wm": wm, "wm_b": wm_b, "obs_norm": nets.rn_init(env.OBS_DIM),
                  "opt_pi": optim.init(pi, self.pi_mask), "opt_wm": optim.init(wm, self.wm_mask),
                  "key": ks[3], "it": jnp.zeros((), jnp.int32), "env_steps": jnp.zeros((), jnp.float32), "nonfinite": jnp.zeros((), jnp.int32),
-                 "wm_ema": jnp.zeros((), jnp.float32), "gn_ema": jnp.zeros((), jnp.float32), "wm_ok": jnp.ones((), bool)}  # fmt: skip
+                 "wm_ema": jnp.zeros((), jnp.float32), "gn_ema": jnp.zeros((), jnp.float32), "wm_ok": jnp.ones((), bool),
+                 "speed_scale": jnp.ones(3, jnp.float32), "terrain_level": jnp.zeros((), jnp.int32),
+                 "terrain_scale": jnp.zeros((), jnp.float32)}  # fmt: skip
         if self.amp:
             carry["amp"] = amp.init(jax.random.fold_in(ks[3], 7), c.amp_frames)
             if self.getup:
@@ -307,13 +310,15 @@ class RoboRigoRL:
                 "fall_wm": (f_wm * m).sum() / jnp.maximum(m.sum(), 1)}  # fmt: skip
 
     # ------------------------------------------------------------------ imagination
-    def sample_starts(self, buf, key):
+    def sample_starts(self, carry, key):
         c, B = self.cfg, self.B_im
+        buf = carry["buf"]
         k_s, k_u, k_c = jax.random.split(key, 3)
         start = rb.nest(rb.sample_starts(buf, k_s, B, c.amp_frames - 1 if self.amp else 0, down_frac=c.imag_down))
         fresh = jax.random.uniform(k_u, (B,)) < c.cmd_fresh
-        cmd = env.sample_cmd(k_c, B)
-        old = env.Cmd(start["cmd"]["vel"], start["cmd"]["heading"], start["cmd"]["is_heading"] > 0, start["cmd"]["is_standing"] > 0, start["cmd"]["time_left"])
+        cmd = env.sample_cmd(k_c, B, carry["speed_scale"])
+        old = env.Cmd(start["cmd"]["vel"], start["cmd"]["heading"], start["cmd"]["is_heading"] > 0, start["cmd"]["is_standing"] > 0,
+                      start["cmd"]["time_left"], carry["speed_scale"])
         start["cmd"] = env.where_cmd(fresh, cmd, old)
         S0 = unflatten(start["s_qpos"], start["s_qvel"])
         c_new = env.command(start["cmd"], S0[1])
@@ -605,7 +610,7 @@ class RoboRigoRL:
 
             def one(sub, k):
                 k_s, k_u = jax.random.split(k)
-                return self.policy_update({**carry, **sub}, self.sample_starts(carry["buf"], k_s), k_u, ppo_b)
+                return self.policy_update({**carry, **sub}, self.sample_starts(carry, k_s), k_u, ppo_b)
 
             sub, st = jax.lax.scan(one, sub, jax.random.split(k_p, c.pi_updates))
             return sub, {**jax.tree.map(jnp.mean, st), **pst}
@@ -632,7 +637,8 @@ class RoboRigoRL:
             return dict(zip(lowered, ex.map(lambda low: low.compile(), lowered.values())))
 
 
-FULL_KEYS = ("pi", "avg", "wm", "wm_b", "obs_norm", "opt_pi", "opt_wm", "amp", "amp_up", "critic", "it", "env_steps", "gn_ema", "wm_ema", "nonfinite")
+FULL_KEYS = ("pi", "avg", "wm", "wm_b", "obs_norm", "opt_pi", "opt_wm", "amp", "amp_up", "critic", "it", "env_steps", "gn_ema", "wm_ema", "nonfinite",
+             "speed_scale", "terrain_level", "terrain_scale")
 
 
 def save_full(path, carry):
@@ -715,6 +721,14 @@ def main(argv=None):
               **{k: float(np.mean([x[k] for x in cs])) for k in ("reward", "nacon", "overflow_ccd", "nonfinite_env", "up_frac", "term_geom", "self_hits", "foot_contact")},
               **{k: sum(float(x[k]) for x in cs) for k in ("diverged", "down_done", "down_up", "pushes")},
               **{k: float(np.mean([x[k] for x in ls])) for k in ls[0]}, **{k: float(v) for k, v in ev.items()}}  # fmt: skip
+        if cfg.curriculum:
+            level = max(int(carry["terrain_level"]), env.curriculum_level(st))
+            speed_scale = jnp.asarray(env.SPEED_STAGES[level], jnp.float32)
+            terrain_scale = jnp.asarray(level / (len(env.SPEED_STAGES) - 1), jnp.float32)
+            carry = {**carry, "speed_scale": speed_scale, "terrain_level": jnp.asarray(level, jnp.int32), "terrain_scale": terrain_scale}
+            st["curriculum_level"] = level
+            st["speed_scale"] = [float(x) for x in np.asarray(speed_scale)]
+            st["terrain_scale"] = float(terrain_scale)
         train_s = time.time() - t0
         it, env_steps = int(carry["it"]), float(carry["env_steps"])
         logf.write(json.dumps({"it": it, "train_s": train_s, "wall_s": time.time() - t_launch, "env_steps": env_steps, "nonfinite": int(carry["nonfinite"]), **st}) + "\n")

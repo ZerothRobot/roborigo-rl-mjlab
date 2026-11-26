@@ -132,7 +132,13 @@ def actuator_ctrl(q, qd, target, p=None):
 
 # ------------------------------------------------------------------ commands (RoboRigo RL JAX's UniformVelocityCommand state machine)
 # The replacement motion bank must cover these commands; wider commands without matching demonstrations do not create coverage.
-CMD_RANGE = np.asarray([[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]], np.float32)  # vx/vy (m/s), yaw rate (rad/s)
+CMD_RANGE = np.asarray([[-0.8, 0.8], [-0.6, 0.6], [-0.8, 0.8]], np.float32)  # vx/vy (m/s), yaw rate (rad/s)
+# Speed curriculum multipliers for vx, vy, wz. The final row keeps the actuator/footstep-safe command envelope above.
+SPEED_STAGES = np.asarray([[0.35, 0.25, 0.35], [0.65, 0.45, 0.65], [0.85, 0.55, 0.85], [1.0, 1.0, 1.0]], np.float32)
+# Conservative terrain caps derived from standing height 0.3617 m, 4 cm swing clearance and the short leg links.
+# These are the intended physical limits; the current Warp/world-model flat-ground build exposes them as stage metadata.
+TERRAIN_CAPS = {"noise_height": 0.02, "noise_wavelength": 0.30, "box_height": 0.05, "box_size": (0.08, 0.08),
+                "stair_height": 0.04, "stair_tread": 0.15, "slope_deg": 10.0}
 HEADING_RANGE = (-math.pi / 2, math.pi / 2)  # world heading targets
 REL_STANDING, REL_HEADING = 0.05, 0.25
 HEADING_K = 0.5  # heading control stiffness
@@ -145,18 +151,45 @@ class Cmd(NamedTuple):
     is_heading: jax.Array  # (N,) bool: wz follows the heading target
     is_standing: jax.Array  # (N,) bool: the command is zero
     time_left: jax.Array  # (N,) seconds until the next draw
+    scale: jax.Array  # (3,) active vx, vy, wz curriculum multipliers
 
 
-def sample_cmd(key, n) -> Cmd:
+def sample_cmd(key, n, scale=None) -> Cmd:
     k = jax.random.split(key, 5)
-    vel = jax.random.uniform(k[0], (n, 3), minval=CMD_RANGE[:, 0], maxval=CMD_RANGE[:, 1])
+    scale = jnp.ones(3, jnp.float32) if scale is None else jnp.asarray(scale, jnp.float32)
+    bounds = CMD_RANGE * scale[:, None]
+    vel = jax.random.uniform(k[0], (n, 3), minval=bounds[:, 0], maxval=bounds[:, 1])
     heading = jax.random.uniform(k[1], (n,), minval=HEADING_RANGE[0], maxval=HEADING_RANGE[1])
     return Cmd(vel, heading, jax.random.uniform(k[2], (n,)) <= REL_HEADING, jax.random.uniform(k[3], (n,)) <= REL_STANDING,
-               jax.random.uniform(k[4], (n,), minval=RESAMPLE_S[0], maxval=RESAMPLE_S[1]))  # fmt: skip
+               jax.random.uniform(k[4], (n,), minval=RESAMPLE_S[0], maxval=RESAMPLE_S[1]), scale)  # fmt: skip
 
 
 def where_cmd(mask, a: Cmd, b: Cmd) -> Cmd:
-    return Cmd(*(jnp.where(mask[:, None] if x.ndim == 2 else mask, x, y) for x, y in zip(a, b)))
+    fields = []
+    for x, y in zip(a, b):
+        if not x.ndim:
+            fields.append(x)
+        elif x.ndim == 2 or x.shape == mask.shape:
+            fields.append(jnp.where(mask[:, None] if x.ndim == 2 else mask, x, y))
+        else:
+            fields.append(x)
+    return Cmd(*fields)
+
+
+def curriculum_level(stats) -> int:
+    """0 flat/low-speed, 1 medium speed/light terrain, 2 high speed/medium terrain, 3 full speed/capped terrain.
+
+    Gates use survival (`up_frac`), episode length and average task reward; the physical terrain caps remain in
+    TERRAIN_CAPS until obstacle geometry is enabled in the simulator and imagination.
+    """
+    reward, up, ep_len = float(stats.get("reward", 0.0)), float(stats.get("up_frac", 0.0)), float(stats.get("ep_len", 0.0))
+    if up < 0.90 or ep_len < 700 or reward < 0.008:
+        return 0
+    if up < 0.95 or ep_len < 850 or reward < 0.015:
+        return 1
+    if up < 0.97 or ep_len < 920 or reward < 0.020:
+        return 2
+    return 3
 
 
 def heading(R):
@@ -169,7 +202,7 @@ def command(c: Cmd, R):
     in standing envs."""
     err = c.heading - heading(R)
     err = jnp.arctan2(jnp.sin(err), jnp.cos(err))
-    wz_hd = jnp.clip(HEADING_K * err, CMD_RANGE[2, 0], CMD_RANGE[2, 1])
+    wz_hd = jnp.clip(HEADING_K * err, c.scale[2] * CMD_RANGE[2, 0], c.scale[2] * CMD_RANGE[2, 1])
     wz = jnp.where(c.is_heading, wz_hd, c.vel[:, 2])
     out = jnp.concatenate((c.vel[:, :2], wz[:, None]), -1)
     return jnp.where(c.is_standing[:, None], 0.0, out)
@@ -178,7 +211,7 @@ def command(c: Cmd, R):
 def tick(c: Cmd, key) -> Cmd:
     """One policy step of the command term: time_left -= dt, then a fresh draw where it ran out."""
     c = c._replace(time_left=c.time_left - DT)
-    return where_cmd(c.time_left <= 0.0, sample_cmd(key, c.vel.shape[0]), c)
+    return where_cmd(c.time_left <= 0.0, sample_cmd(key, c.vel.shape[0], c.scale), c)
 
 
 # ------------------------------------------------------------------ observations (4 frames, time-major)
