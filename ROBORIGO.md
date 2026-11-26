@@ -36,7 +36,8 @@ Local validation of this port: 8 passed. The untouched upstream checkout separat
 
 ```bash
 python -m pip install -r requirements.txt
-python -m instantamp.train --log_dir runs/roborigo-default --minutes 30
+# Validated on an RTX 4090 24 GiB:
+python -m instantamp.train --log_dir runs/roborigo-4090-e2560 --minutes 30 --num_envs 2560 --imag_remat full
 ```
 
-Defaults are the complete InstantAMP recipe: 4096 environments, ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. Checkpoints are written under `runs/roborigo-default/ckpt` every two minutes.
+The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. Full imagination rematerialization and 2560 environments keep the RoboRigo mesh contacts and BPTT within 24 GiB; 4096, 3584 and 3072 environments exhausted GPU memory during startup. The unmodified upstream defaults (`4096`, `imag_remat=none`) remain available for GPUs with more memory. Checkpoints are written under the run's `ckpt` directory every two minutes.
