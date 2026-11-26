@@ -1,6 +1,8 @@
 """Numerical checks specific to the RoboRigo InstantAMP port, all on CPU and without importing the retired training project."""
 
 from pathlib import Path
+import hashlib
+import json
 
 import jax
 import jax.numpy as jnp
@@ -11,7 +13,7 @@ import pytest
 from instantamp import amp, critic, env, nets
 from instantamp.getup_amp import GetupDemos
 from instantamp.rot import quat_to_mat
-from instantamp.sim import Sim
+from instantamp.sim import Sim, native_hull_vertices
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +64,29 @@ def test_reset_banks_and_amp_windows(sim):
     assert getup.n_windows > 0
     down = getup.sample(jax.random.PRNGKey(3), 8)
     assert down.shape == (8, 10, 60) and bool(jnp.isfinite(down).all())
+
+
+def test_native_assets_and_command_envelope(sim):
+    robot = np.asarray([sim.m.body(i).name.startswith("robot_") for i in range(sim.m.nbody)])
+    visual = [g for g in range(sim.m.ngeom) if robot[sim.m.geom_bodyid[g]] and sim.m.geom_contype[g] == 0]
+    collision = [g for g in range(sim.m.ngeom) if robot[sim.m.geom_bodyid[g]] and sim.m.geom_contype[g] > 0]
+    assert len(visual) == len(collision) == 22
+    for g in collision:
+        name = sim.m.geom(g).name
+        if name.endswith("_foot_collision"):
+            assert sim.m.geom_condim[g] == 3 and float(sim.m.geom_friction[g, 0]) == 1.0
+        else:
+            assert sim.m.geom_condim[g] == 1
+    assert sum(len(native_hull_vertices(sim.m, k)) for k in range(sim.m.nmesh)) == 3458
+
+    manifest = json.loads((ROOT / "assets/roborigo/build_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["native_meshes"] and len(manifest["mesh_sha256"]) == 22
+    for filename, expected in manifest["mesh_sha256"].items():
+        assert hashlib.sha256((ROOT / "assets/roborigo/meshes" / filename).read_bytes()).hexdigest() == expected
+
+    np.testing.assert_allclose(env.CMD_RANGE, [[-0.5, 0.8], [-0.3, 0.3], [-0.5, 0.5]])
+    cmd = env.sample_cmd(jax.random.PRNGKey(123), 256)
+    assert bool(jnp.all(cmd.vel >= env.CMD_RANGE[:, 0]) and jnp.all(cmd.vel <= env.CMD_RANGE[:, 1]))
 
 
 def test_persistent_source_knee_foot_contacts_are_excluded(sim):

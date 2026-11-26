@@ -1,207 +1,43 @@
 {
-  "source": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\mjcf\\roborigo.xml",
-  "source_sha256": "2fa5c7abbd4bc60736f890117ead7e8d27659bba38978cfe7957af33cd62a8d4",
-  "faces_requested": 32,
-  "collisions": {
-    "base_link_collision_0": {
-      "source_vertices": 54475,
-      "hull_vertices": 214,
-      "hull_faces": 424,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\base_link.STL",
-      "source_mesh_sha256": "68d4f61da9d405f87f5256965e7985c101c58f40ad4a0421325fcc7c6d933a7e"
-    },
-    "left_thigh_pitch_link_collision_0": {
-      "source_vertices": 23478,
-      "hull_vertices": 264,
-      "hull_faces": 524,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_3.STL",
-      "source_mesh_sha256": "bf8e6903b1518d32471aeb816bb76fb43a91aebea96c6c82e66e783cb85ab4f1"
-    },
-    "left_thigh_roll_link_collision_0": {
-      "source_vertices": 2467,
-      "hull_vertices": 107,
-      "hull_faces": 210,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_2.STL",
-      "source_mesh_sha256": "5a728da0628039fc07614d961564b496b89702f52019a4bd13b149d5b72400f5"
-    },
-    "left_thigh_yaw_link_collision_0": {
-      "source_vertices": 3444,
-      "hull_vertices": 136,
-      "hull_faces": 268,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_1.STL",
-      "source_mesh_sha256": "0f464728244121cf4d90da28c335b5b7aa4baa5ccd9643ea25355b2084d35df8"
-    },
-    "left_knee_link_collision_0": {
-      "source_vertices": 32148,
-      "hull_vertices": 234,
-      "hull_faces": 464,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_4.STL",
-      "source_mesh_sha256": "609e68f15c07ce82861ccf2bf7347997537dfd5785aeac19415112effd671b8b"
-    },
-    "left_ankle_pitch_link_collision_0": {
-      "source_vertices": 322,
-      "hull_vertices": 160,
-      "hull_faces": 316,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_5.STL",
-      "source_mesh_sha256": "4e26e3f0b28ef52df262cf2e5d6b170231e9b5a9d9262800a33d8d64da9eae16"
-    },
-    "left_ankle_roll_link_collision_0": {
-      "source_vertices": 4291,
-      "hull_vertices": 127,
-      "hull_faces": 250,
-      "vertices": 21,
-      "faces": 38,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_6.STL",
-      "source_mesh_sha256": "344e7bad654c4e6c82d04157a17d2a4e6cdcd741d102c8b36ae6749111f637d2"
-    },
-    "right_thigh_pitch_link_collision_0": {
-      "source_vertices": 23489,
-      "hull_vertices": 276,
-      "hull_faces": 548,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_9.STL",
-      "source_mesh_sha256": "1cdb630455b0eed099adca10a8c2b72506b6f19ce191af2f15dcd7ec221d1ccd"
-    },
-    "right_thigh_roll_link_collision_0": {
-      "source_vertices": 2467,
-      "hull_vertices": 107,
-      "hull_faces": 210,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_8.STL",
-      "source_mesh_sha256": "a5786f2d025c0b219eeb137c9ba7ef0e66f05e0f30f72de6310a39a145826a2c"
-    },
-    "right_thigh_yaw_link_collision_0": {
-      "source_vertices": 3454,
-      "hull_vertices": 136,
-      "hull_faces": 268,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_7.STL",
-      "source_mesh_sha256": "4c9cb485d717ccf00438674f7b9f12eebc951eaa2164f675a797123cb04e4f06"
-    },
-    "right_knee_link_collision_0": {
-      "source_vertices": 32146,
-      "hull_vertices": 236,
-      "hull_faces": 468,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_10.STL",
-      "source_mesh_sha256": "c6150ffc4c5c14dcb6294654c7e6986d86511ce0170e6c85da60b4fe47d63224"
-    },
-    "right_ankle_pitch_link_collision_0": {
-      "source_vertices": 322,
-      "hull_vertices": 160,
-      "hull_faces": 316,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_11.STL",
-      "source_mesh_sha256": "9186f12e21b3f8f71bc065187ec3ee0ea663408529a127d8589fd9ad6a23ce7f"
-    },
-    "right_ankle_roll_link_collision_0": {
-      "source_vertices": 4291,
-      "hull_vertices": 127,
-      "hull_faces": 250,
-      "vertices": 20,
-      "faces": 36,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_12.STL",
-      "source_mesh_sha256": "e358c625a6275754f25b1cc48463eff651410d9fa44e670dbbbe4d621edff0e5"
-    },
-    "torso_link_collision_0": {
-      "source_vertices": 22615,
-      "hull_vertices": 152,
-      "hull_faces": 300,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_13.STL",
-      "source_mesh_sha256": "9457fec9d330506be6f49ca7227d49bfcca8fd05a7219fab3eae29bd5e97fd02"
-    },
-    "left_arm_pitch_link_collision_0": {
-      "source_vertices": 4674,
-      "hull_vertices": 133,
-      "hull_faces": 262,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_14.STL",
-      "source_mesh_sha256": "80cddbeaa996a42dbc093ebf6884a6383563ce4ebe728418f5823639fb19ea05"
-    },
-    "left_arm_roll_link_collision_0": {
-      "source_vertices": 2504,
-      "hull_vertices": 171,
-      "hull_faces": 338,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_15.STL",
-      "source_mesh_sha256": "0b4a17628818eed06b739d77c443598a811898307ddb0dd381520f0d8b423a5e"
-    },
-    "left_arm_yaw_link_collision_0": {
-      "source_vertices": 2717,
-      "hull_vertices": 73,
-      "hull_faces": 142,
-      "vertices": 16,
-      "faces": 28,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_16.STL",
-      "source_mesh_sha256": "785aaef0f2b2e14253c787e02d00e16236521d02512b6592bafcdee74fa8351e"
-    },
-    "left_elbow_pitch_link_collision_0": {
-      "source_vertices": 3778,
-      "hull_vertices": 174,
-      "hull_faces": 344,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_17.STL",
-      "source_mesh_sha256": "4a848f6ebcba59b563f2c656dac8318b32c2d6a8474475fea95f6340fdff7e04"
-    },
-    "right_arm_pitch_link_collision_0": {
-      "source_vertices": 4673,
-      "hull_vertices": 133,
-      "hull_faces": 262,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_19.STL",
-      "source_mesh_sha256": "b9e1efd2193b12005e286a4368942f2af99182a909d5e030009bdc9a9599bbbe"
-    },
-    "right_arm_roll_link_collision_0": {
-      "source_vertices": 2504,
-      "hull_vertices": 171,
-      "hull_faces": 338,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_20.STL",
-      "source_mesh_sha256": "84b2230a8b5bc807d0a900b15918174cefd4644b97048b003dc78b76bc34c342"
-    },
-    "right_arm_yaw_link_collision_0": {
-      "source_vertices": 2721,
-      "hull_vertices": 74,
-      "hull_faces": 144,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_21.STL",
-      "source_mesh_sha256": "7a842fa74c0815c07b0225c04ba18ac66100e6cb0e9fd97f4ede815f3ec3e4c8"
-    },
-    "right_elbow_pitch_link_collision_0": {
-      "source_vertices": 3778,
-      "hull_vertices": 174,
-      "hull_faces": 344,
-      "vertices": 18,
-      "faces": 32,
-      "source_mesh": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-rl-mjlab\\assets\\robots\\roborigo\\meshes\\link_22.STL",
-      "source_mesh_sha256": "c6d287d7bee3bdde01cfda3a1db215dd53a09404b9ac4c17a820d59e00853706"
-    }
+  "source": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-description\\assets\\roborigo\\mjcf\\roborigo.xml",
+  "source_sha256": "46546b865b02ae58c9a511e11b9e30554e5e1381fd418c70b54f8b75fa85f883",
+  "native_meshes": true,
+  "visual_geoms": 22,
+  "collision_geoms": 22,
+  "mesh_sha256": {
+    "base_link.STL": "68d4f61da9d405f87f5256965e7985c101c58f40ad4a0421325fcc7c6d933a7e",
+    "link_3.STL": "bf8e6903b1518d32471aeb816bb76fb43a91aebea96c6c82e66e783cb85ab4f1",
+    "link_2.STL": "5a728da0628039fc07614d961564b496b89702f52019a4bd13b149d5b72400f5",
+    "link_1.STL": "0f464728244121cf4d90da28c335b5b7aa4baa5ccd9643ea25355b2084d35df8",
+    "link_4.STL": "609e68f15c07ce82861ccf2bf7347997537dfd5785aeac19415112effd671b8b",
+    "link_5.STL": "4e26e3f0b28ef52df262cf2e5d6b170231e9b5a9d9262800a33d8d64da9eae16",
+    "link_6.STL": "344e7bad654c4e6c82d04157a17d2a4e6cdcd741d102c8b36ae6749111f637d2",
+    "link_9.STL": "1cdb630455b0eed099adca10a8c2b72506b6f19ce191af2f15dcd7ec221d1ccd",
+    "link_8.STL": "a5786f2d025c0b219eeb137c9ba7ef0e66f05e0f30f72de6310a39a145826a2c",
+    "link_7.STL": "4c9cb485d717ccf00438674f7b9f12eebc951eaa2164f675a797123cb04e4f06",
+    "link_10.STL": "c6150ffc4c5c14dcb6294654c7e6986d86511ce0170e6c85da60b4fe47d63224",
+    "link_11.STL": "9186f12e21b3f8f71bc065187ec3ee0ea663408529a127d8589fd9ad6a23ce7f",
+    "link_12.STL": "e358c625a6275754f25b1cc48463eff651410d9fa44e670dbbbe4d621edff0e5",
+    "link_13.STL": "9457fec9d330506be6f49ca7227d49bfcca8fd05a7219fab3eae29bd5e97fd02",
+    "link_14.STL": "80cddbeaa996a42dbc093ebf6884a6383563ce4ebe728418f5823639fb19ea05",
+    "link_15.STL": "0b4a17628818eed06b739d77c443598a811898307ddb0dd381520f0d8b423a5e",
+    "link_16.STL": "785aaef0f2b2e14253c787e02d00e16236521d02512b6592bafcdee74fa8351e",
+    "link_17.STL": "4a848f6ebcba59b563f2c656dac8318b32c2d6a8474475fea95f6340fdff7e04",
+    "link_19.STL": "b9e1efd2193b12005e286a4368942f2af99182a909d5e030009bdc9a9599bbbe",
+    "link_20.STL": "84b2230a8b5bc807d0a900b15918174cefd4644b97048b003dc78b76bc34c342",
+    "link_21.STL": "7a842fa74c0815c07b0225c04ba18ac66100e6cb0e9fd97f4ede815f3ec3e4c8",
+    "link_22.STL": "c6d287d7bee3bdde01cfda3a1db215dd53a09404b9ac4c17a820d59e00853706"
   },
+  "excluded_body_pairs": [
+    [
+      "left_knee_link",
+      "left_ankle_roll_link"
+    ],
+    [
+      "right_knee_link",
+      "right_ankle_roll_link"
+    ]
+  ],
   "mechanics_max_abs_error": {
     "body_mass": 0.0,
     "body_inertia": 0.0,

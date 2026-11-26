@@ -1,9 +1,10 @@
 """RoboRigo simulation on MuJoCo Warp through MJX: N independent worlds, one jitted function per policy step.
 
-The scene retains the authoritative RoboRigo bodies, inertials, joints and limits. Its reduced convex collision meshes are also the
-vertices used by imagined clearances; both collision hulls per foot use condim 3, priority 1 and the reference initial friction 0.6,
-while other colliders use condim 1. InstantAMP adds one position actuator per joint (measured kp/kd, effort range and armature), a ground
-plane, 5 ms implicitfast Newton integration and the reference domain randomization.
+The scene retains the authoritative RoboRigo bodies, inertials, joints, limits, native visual meshes and native collision meshes.
+Imagined clearances use the vertices of MuJoCo's exact compiled convex hulls, not the dense visual tessellation or separately simplified
+geometry. Foot collisions use condim 3, priority 1 and the authoritative nominal friction 1.0, while other colliders use condim 1.
+InstantAMP adds one position actuator per joint (measured kp/kd, effort range and armature), a ground plane, 5 ms implicitfast Newton
+integration and the reference domain randomization.
 
 A step keeps InstantAMP's sequence unchanged: noisy joint target, four physics substeps, rewards/termination, selective reset from motion
 banks, command tick and pushes, then the four-frame observation update.
@@ -36,7 +37,7 @@ FLOOR_DIR = "data/roborigo/recovery"
 
 
 def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: int = 50) -> mujoco.MjModel:
-    """The compiled scene: floor plus RoboRigo, without visuals or sensors but with its reduced convex collision meshes."""
+    """The compiled scene: floor plus RoboRigo's native visuals and collision meshes, without sensors."""
     world = mujoco.MjSpec()
     world.copy_during_attach = True
     o = world.option
@@ -45,15 +46,13 @@ def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: i
     o.cone = mujoco.mjtCone.mjCONE_PYRAMIDAL
     world.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.01])
     robot = mujoco.MjSpec.from_file(XML)
-    for g in [g for g in robot.geoms if g.contype == 0 and g.conaffinity == 0]:
-        robot.delete(g)
     for s in list(robot.sensors):
         robot.delete(s)
-    for g in robot.geoms:  # full collision
+    for g in robot.geoms:
         if not g.name.endswith("_collision"):
             continue
         if "_foot" in g.name:
-            g.condim, g.priority, g.friction = 3, 1, [0.6, g.friction[1], g.friction[2]]
+            g.condim, g.priority, g.friction = 3, 1, [1.0, g.friction[1], g.friction[2]]
         else:
             g.condim = 1
     for i, name in enumerate(env.DOF):
@@ -69,10 +68,23 @@ def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: i
     return world.compile()
 
 
+def native_hull_vertices(m: mujoco.MjModel, k: int) -> np.ndarray:
+    """Exact vertices of MuJoCo's compiled collision hull for mesh k (indices are local to the original dense mesh)."""
+    first, last = int(m.mesh_polyadr[k]), int(m.mesh_polyadr[k] + m.mesh_polynum[k])
+    ids = []
+    for p in range(first, last):
+        a, n = int(m.mesh_polyvertadr[p]), int(m.mesh_polyvertnum[p])
+        ids.append(np.asarray(m.mesh_polyvert[a:a + n], np.int32))
+    if not ids:
+        raise ValueError(f"mesh {m.mesh(k).name} has no compiled collision hull")
+    unique = np.unique(np.concatenate(ids))
+    return np.asarray(m.mesh_vert[int(m.mesh_vertadr[k]) + unique], np.float32)
+
+
 def collider_points(m: mujoco.MjModel, geoms, frames):
     """Reduce colliders to points with a radius. A sphere is its center, a capsule/cylinder its end centers, a box its bottom corners and
-    a reduced convex mesh all of its unique vertices (radius 0). The same mesh is used by MuJoCo, so no separate imagined body geometry is
-    introduced. Returns points in body frames, each point's index in `frames`, and radii."""
+    a mesh the exact unique vertices of MuJoCo's compiled native collision hull (radius 0). Dense visual-only vertices are not evaluated.
+    Returns points in body frames, each point's index in `frames`, and radii."""
     local, frame, radius = [], [], []
     for g in geoms:
         R = np.asarray(quat_to_mat(np.asarray(m.geom_quat[g], np.float32)))
@@ -85,8 +97,7 @@ def collider_points(m: mujoco.MjModel, geoms, frames):
             pts, r = [pos + R @ (np.asarray([sx, sy, -1.0]) * size) for sx in (1, -1) for sy in (1, -1)], 0.0
         elif kind == mujoco.mjtGeom.mjGEOM_MESH:
             k = int(m.geom_dataid[g])
-            start, count = int(m.mesh_vertadr[k]), int(m.mesh_vertnum[k])
-            vertices = np.unique(np.asarray(m.mesh_vert[start:start + count], np.float32), axis=0)
+            vertices = native_hull_vertices(m, k)
             pts, r = [pos + R @ v for v in vertices], 0.0
         else:
             raise ValueError(f"collider geom {m.geom(g).name} has unsupported type {kind}")

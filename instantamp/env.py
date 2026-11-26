@@ -91,8 +91,10 @@ def actuator_ctrl(q, qd, target):
     return q + (actuator_torque(q, qd, target) + KD * qd) / KP
 
 
-# ------------------------------------------------------------------ commands (mjlab UniformVelocityCommand)
-CMD_RANGE = np.asarray([[-1.5, 3.0], [-1.0, 1.0], [-math.pi / 2, math.pi / 2]], np.float32)  # vx, vy, wz
+# ------------------------------------------------------------------ commands (InstantAMP's UniformVelocityCommand state machine)
+# RoboRigo's AMP clips contain walking at about 0.38 m/s (95th percentile), running at about 0.72 m/s and lateral motion at about
+# 0.27 m/s. Keep the reference sampler but replace G1's range with the requested conservative RoboRigo baseline envelope.
+CMD_RANGE = np.asarray([[-0.5, 0.8], [-0.3, 0.3], [-0.5, 0.5]], np.float32)  # vx, vy, wz
 HEADING_RANGE = (-math.pi / 2, math.pi / 2)  # world heading targets
 REL_STANDING, REL_HEADING = 0.05, 0.25
 HEADING_K = 0.5  # heading control stiffness
@@ -256,7 +258,7 @@ def weighted(terms):
 
 # ------------------------------------------------------------------ domain randomization (at start-up, once per env)
 FOOT_FRICTION = (0.3, 1.2)  # one value shared by the foot geoms of an env
-N_FOOT_GEOMS = 2  # one reduced convex collision hull per foot
+N_FOOT_GEOMS = 2  # one native ankle-roll collision mesh per foot
 ENCODER_BIAS = 0.015  # +- rad per joint
 TORSO_COM = (0.025, 0.025, 0.03)  # +- m added to torso_link's CoM
 FOOT_CONTACT_H, FOOT_CONTACT_SOFT = 0.001, 0.001  # imagination: a foot whose lowest sole point is within 1 mm of the floor touches it

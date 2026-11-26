@@ -36,7 +36,12 @@ def visual_model():
     assert os.path.isdir(MESH_DIR), "no meshes in assets/meshes: run bash tools/download_meshes.sh"
     spec = mujoco.MjSpec.from_file(XML)
     if os.path.basename(XML) == "g1_mjlab.xml":
-        spec.meshdir = MESH_DIR  # RoboRigo's self-contained MJCF already uses meshes/<name>.stl.
+        spec.meshdir = MESH_DIR
+    else:
+        # RoboRigo's self-contained MJCF resolves meshes/... itself. Render only its native visual geoms, not translucent collision overlays.
+        spec.meshdir = ""
+        for g in [g for g in spec.geoms if g.contype > 0 or g.conaffinity > 0]:
+            spec.delete(g)
     for k in list(spec.keys):
         spec.delete(k)
     tex = spec.add_texture(name="grid", type=mujoco.mjtTexture.mjTEXTURE_2D, builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,

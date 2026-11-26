@@ -5,7 +5,8 @@ This directory is an independent port of pristine InstantAMP commit `9fc8031055a
 ## What is adapted
 
 - RoboRigo's 21 joints, non-mirrored axes/limits, default standing pose, base height, actuator armature/effort/PD/action-scale/friction.
-- `assets/roborigo/roborigo.xml`: authoritative bodies, inertials and joints with 22 reduced convex collision meshes. Source and generated MJCF differ by `0.0` in mass, inertia, CoM, inertial quaternion, joint axis, range and position. Real simulation and imagined clearance consume the same mesh vertices. The two same-side knee/ankle-roll pairs are excluded because the authoritative full collision meshes already penetrate throughout the canonical motion banks; all other self-collisions and foot-ground contacts remain enabled.
+- `assets/roborigo/roborigo.xml`: the 22 native STL files from `roborigo-description` are copied byte-for-byte and shared by 22 original visual geoms and 22 collision geoms. No visual stripping, mesh decimation or 32-face re-hulling remains. Real simulation uses those native collisions; imagined clearance uses MuJoCo's exact compiled hull vertices (3,458 across all meshes), not a second approximate geometry and not the dense visual tessellation. Source and generated MJCF differ by `0.0` in mass, inertia, CoM, inertial quaternion, joint axis, range and position. The two same-side knee/ankle-roll pairs are excluded because the authoritative full collision meshes already penetrate throughout the canonical motion banks; all other self-collisions and foot-ground contacts remain enabled. Foot `condim=3` / nominal friction `1.0` and other robot collider `condim=1` follow the description's collision contract.
+- Velocity commands retain InstantAMP's uniform sampler and 3–8 s resampling but use the requested conservative RoboRigo baseline envelope: `vx=[-0.5,0.8] m/s`, `vy=[-0.3,0.3] m/s`, `wz=[-0.5,0.5] rad/s`. For reference, the clips' 95th-percentile speeds are about 0.38 m/s for walking, 0.72 m/s for running and 0.27 m/s for lateral motion; the previous G1 range (`vx` up to 3.0 m/s) is not used.
 - `data/roborigo/gait`: 14 clips, 26,188 frames / 523.76 s at 50 Hz.
 - `data/roborigo/recovery`: 8 clips, 2,549 frames / 50.98 s at 50 Hz.
 - AMP uses 60 features: 21 joint positions + 21 velocities + base angular velocity (3) + gravity (3) + four key-body positions (12). Arm ends replace wrist key bodies; there is no wrist reward.
@@ -15,12 +16,12 @@ The InstantAMP ODE actor, world model, 48-step imagination, critic, PPO mixture,
 ## Rebuild assets and motions
 
 ```bash
-python tools/build_roborigo_asset.py --source /path/to/authoritative/roborigo.xml --faces 32
+python tools/build_roborigo_asset.py --source /path/to/roborigo-description/assets/roborigo/mjcf/roborigo.xml
 python tools/convert_roborigo_motions.py /path/to/canonical/gait data/roborigo/gait
 python tools/convert_roborigo_motions.py /path/to/canonical/recovery data/roborigo/recovery
 ```
 
-The asset builder additionally needs `trimesh`, `scipy` and `fast-simplification`. Generated assets are included, so training does not need those build-only packages. Motion conversion accepts canonical NPZ fields `joint_names`, `body_names`, `joint_pos/vel`, `body_pos_w`, `body_quat_w` (wxyz), `body_lin_vel_w` and `body_ang_vel_w`, and writes InstantAMP's xyzw root-quaternion contract.
+The asset builder needs MuJoCo and NumPy from `requirements.txt`; no mesh-simplification package is used. Generated native assets are included. Motion conversion accepts canonical NPZ fields `joint_names`, `body_names`, `joint_pos/vel`, `body_pos_w`, `body_quat_w` (wxyz), `body_lin_vel_w` and `body_ang_vel_w`, and writes InstantAMP's xyzw root-quaternion contract.
 
 ## Validation
 
@@ -30,16 +31,16 @@ JAX_PLATFORMS=cpu python -m pytest tests -q
 python tools/check_heads.py --n 1024 --steps 100
 ```
 
-Local validation of this port: 9 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, exclusion of the persistent source knee/foot overlaps across both motion banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update.
+Local validation of this port: 10 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover native mesh hashes and visual/collision counts, the requested command envelope, actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, exclusion of the persistent source knee/foot overlaps across both motion banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update.
 
 ## Train
 
 ```bash
 python -m pip install -r requirements.txt
-# Validated on an RTX 4090 24 GiB:
-python -m instantamp.train --log_dir runs/roborigo-4090-e2560-contactfix --minutes 30 --num_envs 2560 --imag_remat full
+# Initial RTX 4090 24 GiB configuration (run GPU checks before the long run):
+python -m instantamp.train --log_dir runs/roborigo-4090-e2560-native --minutes 30 --num_envs 2560 --imag_remat full
 ```
 
-The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. Full imagination rematerialization and 2560 environments keep the RoboRigo mesh contacts and BPTT within 24 GiB; 4096, 3584 and 3072 environments exhausted GPU memory during startup. The unmodified upstream defaults (`4096`, `imag_remat=none`) remain available for GPUs with more memory. Checkpoints are written under the run's `ckpt` directory every two minutes.
+The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. Full imagination rematerialization and 2560 environments are the initial native-mesh configuration; the earlier reduced-mesh run fitted at this setting, while 4096, 3584 and 3072 environments exhausted GPU memory during startup. The unmodified upstream defaults (`4096`, `imag_remat=none`) remain available for GPUs with more memory. Checkpoints are written under the run's `ckpt` directory every two minutes.
 
-The earlier `roborigo-4090-e2560` run predates the two contact exclusions and is retained only as a comparison baseline. Its full checkpoint contains a world model and optimizer state learned under the old contact dynamics, so the contact-fixed run starts cleanly rather than resuming that state.
+The earlier `roborigo-4090-e2560` run predates the native geometry, requested command envelope and two contact exclusions, and is retained only as a comparison baseline. Its full checkpoint contains a world model and optimizer state learned under different contact and command dynamics, so the native run starts cleanly rather than resuming that state.
