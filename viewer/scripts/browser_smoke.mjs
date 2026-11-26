@@ -28,9 +28,13 @@ const browser = spawn(chrome, [
   '--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`,
   '--no-first-run', '--no-default-browser-check', '--use-angle=swiftshader',
   '--enable-unsafe-swiftshader', '--window-size=1500,1000', 'about:blank',
-], { stdio: 'ignore' });
+], { stdio: ['ignore', 'pipe', 'pipe'] });
 let browserExited = false;
-browser.once('exit', () => { browserExited = true; });
+let browserExit = null;
+let browserDiagnostics = '';
+browser.stdout.on('data', (chunk) => { browserDiagnostics += chunk.toString(); });
+browser.stderr.on('data', (chunk) => { browserDiagnostics += chunk.toString(); });
+browser.once('exit', (code, signal) => { browserExited = true; browserExit = { code, signal }; });
 
 let socket;
 const pending = new Map();
@@ -55,14 +59,14 @@ const url = process.env.VIEWER_URL || 'http://127.0.0.1:32643/';
 let report;
 try {
   let targets;
-  for (let i = 0; i < 100; i++) {
-    if (browserExited) throw new Error('Headless browser exited before CDP became ready.');
+  for (let i = 0; i < 300; i++) {
+    if (browserExited) throw new Error(`Headless browser exited before CDP became ready: ${JSON.stringify(browserExit)}\n${browserDiagnostics}`);
     try {
       targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
       break;
     } catch { await delay(100); }
   }
-  if (!targets) throw new Error('Timed out waiting for the browser debugging endpoint.');
+  if (!targets) throw new Error(`Timed out waiting for the browser debugging endpoint.\n${browserDiagnostics}`);
   const target = targets.find((item) => item.type === 'page');
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -169,6 +173,67 @@ try {
     assert.ok(Math.abs(result.final.time - result.steps * 0.02) < 1e-6, `${result.kind}: incorrect simulated time`);
     assert.ok(result.policyStepsPerSecond > 0);
   }
+  const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, ...extra });
+  const key = (type, value, code, windowsVirtualKeyCode) => send('Input.dispatchKeyEvent', { type, key: value, code, windowsVirtualKeyCode });
+  const readCommand = () => evaluate(`(() => { const app = window.__ROBORIGO__; return { command: [app.command.vx, app.command.vy, app.command.wz], source: document.getElementById('control-source').textContent }; })()`);
+
+  for (const [value, code, vk] of [['w', 'KeyW', 87], ['a', 'KeyA', 65], ['q', 'KeyQ', 81]]) await key('keyDown', value, code, vk);
+  const keyboard = await evaluate(`(() => {
+    const app = window.__ROBORIGO__;
+    return { command: [app.command.vx, app.command.vy, app.command.wz], source: document.getElementById('control-source').textContent,
+      running: app.running, leftActive: document.getElementById('left-joystick').classList.contains('is-active'),
+      rightActive: document.getElementById('right-joystick').classList.contains('is-active') };
+  })()`);
+  assert.ok(Math.abs(keyboard.command[0] - 0.4) < 1e-6 && Math.abs(keyboard.command[1] - 0.3) < 1e-6 && Math.abs(keyboard.command[2] - 0.5) < 1e-6, `held keyboard command mismatch: ${JSON.stringify(keyboard)}`);
+  assert.equal(keyboard.source, '键盘 · 满幅');
+  assert.ok(keyboard.running && keyboard.leftActive && keyboard.rightActive, 'keyboard must resume, update OSD and reflect on both sticks');
+  for (const [value, code, vk] of [['q', 'KeyQ', 81], ['a', 'KeyA', 65], ['w', 'KeyW', 87]]) await key('keyUp', value, code, vk);
+  const keyboardReleased = await evaluate(`(() => { const app = window.__ROBORIGO__; app.pause(); return { command: [app.command.vx, app.command.vy, app.command.wz], source: document.getElementById('control-source').textContent }; })()`);
+  assert.ok(keyboardReleased.command.every((value) => value === 0), `keyup must zero command: ${keyboardReleased.command}`);
+
+  const stickPoint = async (id) => evaluate(`(() => {
+    const rect = document.querySelector('#${id} .joystick-base').getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width / 2 };
+  })()`);
+  const left = await stickPoint('left-joystick');
+  await mouse('mousePressed', left.x, left.y, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mouseMoved', left.x, left.y - left.radius * 0.7, { button: 'left', buttons: 1 });
+  const leftStick = await readCommand();
+  assert.ok(leftStick.command[0] > 0.2 && leftStick.source === '虚拟摇杆 · 线性', `left stick must drive vx: ${JSON.stringify(leftStick)}`);
+  await mouse('mouseReleased', left.x, left.y - left.radius * 0.7, { button: 'left', buttons: 0, clickCount: 1 });
+  const leftStickReleased = await readCommand();
+  assert.ok(leftStickReleased.command.every((value) => value === 0), 'left stick release must zero the command');
+  const right = await stickPoint('right-joystick');
+  await mouse('mousePressed', right.x, right.y, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mouseMoved', right.x - right.radius * 0.7, right.y, { button: 'left', buttons: 1 });
+  const rightStick = await readCommand();
+  assert.ok(rightStick.command[2] > 0.2, `right stick must drive yaw: ${JSON.stringify(rightStick)}`);
+  await mouse('mouseReleased', right.x - right.radius * 0.7, right.y, { button: 'left', buttons: 0, clickCount: 1 });
+
+  const dragTarget = await evaluate(`(() => {
+    const app = window.__ROBORIGO__;
+    app.pause(); app.reset('standing'); app.scene.sync(app.simulation.data, app.command); app.scene.render();
+    const mesh = app.scene.nodes.find((node) => !node.collision && node.mesh.name.includes('base'))?.mesh || app.scene.nodes.find((node) => !node.collision).mesh;
+    const projected = mesh.position.clone().project(app.scene.camera);
+    const rect = app.scene.renderer.domElement.getBoundingClientRect();
+    return { x: rect.left + (projected.x + 1) * rect.width / 2, y: rect.top + (1 - projected.y) * rect.height / 2,
+      qpos: Array.from(app.simulation.data.qpos.slice(0, 7)), qvel: Array.from(app.simulation.data.qvel.slice(0, 3)) };
+  })()`);
+  await mouse('mousePressed', dragTarget.x, dragTarget.y, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mouseMoved', dragTarget.x + 90, dragTarget.y - 25, { button: 'left', buttons: 1 });
+  const dragDuring = await evaluate(`(() => { const app = window.__ROBORIGO__; return { active: app.drag.active, arrow: app.drag.arrow.visible,
+    vectorLength: app.drag.vector.length(), orbitEnabled: app.scene.controls.enabled }; })()`);
+  assert.ok(dragDuring.active && dragDuring.arrow && dragDuring.vectorLength > 0.05 && !dragDuring.orbitEnabled, `robot drag preview failed: ${JSON.stringify(dragDuring)}`);
+  await mouse('mouseReleased', dragTarget.x + 90, dragTarget.y - 25, { button: 'left', buttons: 0, clickCount: 1 });
+  const dragAfter = await evaluate(`(() => { const app = window.__ROBORIGO__; return { active: app.drag.active, arrow: app.drag.arrow.visible,
+    orbitEnabled: app.scene.controls.enabled, qpos: Array.from(app.simulation.data.qpos.slice(0, 7)),
+    qvel: Array.from(app.simulation.data.qvel.slice(0, 3)), impulse: app.drag.lastImpulse.toArray() }; })()`);
+  assert.ok(!dragAfter.active && !dragAfter.arrow && dragAfter.orbitEnabled, 'drag release must restore camera and hide arrow');
+  assert.deepEqual(dragAfter.qpos, dragTarget.qpos, 'drag must not teleport the robot root');
+  assert.ok(Math.hypot(...dragAfter.impulse) > 0.05, 'drag release must apply a nonzero impulse');
+  for (let axis = 0; axis < 3; axis += 1) assert.ok(Math.abs(dragAfter.qvel[axis] - (dragTarget.qvel[axis] + dragAfter.impulse[axis])) < 1e-6, `qvel impulse mismatch on axis ${axis}`);
+  metrics.interactions = { keyboard, keyboardReleased, leftStick, leftStickReleased, rightStick, dragDuring, dragAfter };
+  await evaluate(`(() => { const app = window.__ROBORIGO__; app.reset('standing'); for (let i = 0; i < 50; i++) app.simulation.policyStep(); app.scene.sync(app.simulation.data, app.command); app.scene.render(); })()`);
   const screenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
   report = { ok: runtimeErrors.length === 0, url, ...metrics, runtimeErrors, screenshot: screenshotPath };

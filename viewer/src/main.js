@@ -3,22 +3,26 @@ import { loadViewerAssets, RoboRigoSimulation } from './simulator.js';
 import { RoboRigoScene } from './scene.js';
 import { TelemetryChart } from './telemetry.js';
 import { InstantAMPPolicy } from './policy.js';
+import { ViewerControls } from './controls.js';
+import { RobotDragController } from './robot-drag.js';
 
 const $ = (id) => document.getElementById(id);
 const BASE = import.meta.env.BASE_URL;
 const assetUrl = (path) => `${BASE}robot/${path}`;
-const POLICY_URLS = {
-  latest: `${BASE}policy/latest.json`,
-  8550: `${BASE}policy/8550/latest.json`,
-};
-const command = { vx: 0.35, vy: 0, wz: 0 };
+const POLICY_URLS = { latest: `${BASE}policy/latest.json`, 8550: `${BASE}policy/8550/latest.json` };
+const COMMAND_RANGES = { vx: [-0.5, 0.8], vy: [-0.3, 0.3], wz: [-0.5, 0.5] };
+const DEFAULT_NOTICE = '拖拽机器人施加冲量 · 拖动空白旋转视角 · 滚轮缩放';
+const command = { vx: 0, vy: 0, wz: 0 };
 const chart = new TelemetryChart($('telemetry-chart'));
 let simulation;
 let scene;
 let policy;
 let assets;
+let controls;
+let robotDrag;
 let lastResetKind = 'walking';
 let running = false;
+let pausedByVisibility = false;
 let accumulator = 0;
 let previousFrame = 0;
 let previousHud = 0;
@@ -26,11 +30,18 @@ let rateStarted = 0;
 let rateSteps = 0;
 let realtimeRate = 0;
 let mode = 'walk';
+let noticeTimer;
 
 function setStatus(kind, text) {
   const pill = $('status-pill');
   pill.className = `status-pill ${kind}`;
   pill.querySelector('span').textContent = text;
+}
+
+function setNotice(text = DEFAULT_NOTICE) {
+  clearTimeout(noticeTimer);
+  $('interaction-notice').textContent = text;
+  if (text !== DEFAULT_NOTICE) noticeTimer = setTimeout(() => setNotice(DEFAULT_NOTICE), 4500);
 }
 
 function progress(fraction, text) {
@@ -48,32 +59,33 @@ function showError(error) {
   window.__VIEWER_ERROR__ = String(error?.stack || error);
 }
 
-function updateCommand(next, writeInputs = true) {
-  Object.assign(command, next);
-  command.vx = Math.max(-0.5, Math.min(0.8, command.vx));
-  command.vy = Math.max(-0.3, Math.min(0.3, command.vy));
-  command.wz = Math.max(-0.5, Math.min(0.5, command.wz));
-  if (writeInputs) {
-    for (const key of ['vx', 'vy', 'wz']) $(key).value = command[key];
+function updateCommand(next) {
+  for (const key of ['vx', 'vy', 'wz']) {
+    if (!Number.isFinite(next[key])) continue;
+    const [min, max] = assets?.commandRanges?.[key] || COMMAND_RANGES[key];
+    command[key] = Math.max(min, Math.min(max, next[key]));
   }
-  $('vx-value').innerHTML = `${command.vx.toFixed(2)} <small>m/s</small>`;
-  $('vy-value').innerHTML = `${command.vy.toFixed(2)} <small>m/s</small>`;
-  $('wz-value').innerHTML = `${command.wz.toFixed(2)} <small>rad/s</small>`;
   simulation?.setCommand(command);
+}
+
+function syncModeTabs() {
+  document.querySelectorAll('[data-mode]').forEach((button) => button.classList.toggle('active', button.dataset.mode === mode));
 }
 
 function setMode(next, reset = true) {
   mode = next;
-  document.querySelectorAll('[data-mode]').forEach((button) => button.classList.toggle('active', button.dataset.mode === mode));
-  if (mode === 'getup') updateCommand({ vx: 0, vy: 0, wz: 0 });
+  syncModeTabs();
   if (reset && simulation) resetSimulation(mode === 'getup' ? 'fallen' : 'walking');
 }
 
 function resetSimulation(kind) {
   if (!simulation) return;
   lastResetKind = kind;
+  mode = kind === 'fallen' ? 'getup' : 'walk';
+  syncModeTabs();
+  robotDrag?.cancel();
+  controls?.reset();
   const label = simulation.reset(kind);
-  if (kind === 'fallen') setMode('getup', false);
   simulation.setCommand(command);
   accumulator = 0;
   chart.clear();
@@ -91,10 +103,8 @@ function togglePause() {
   rateStarted = previousFrame;
   rateSteps = 0;
   setStatus(running ? '' : 'paused', running ? '实时仿真' : '已暂停');
+  $('pause-button').textContent = running ? '暂停' : '继续';
   $('pause-button').setAttribute('aria-label', running ? '暂停' : '继续');
-  $('pause-button').innerHTML = running
-    ? '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
 }
 
 function updateHud(now) {
@@ -106,6 +116,7 @@ function updateHud(now) {
   $('velocity-error').textContent = sample.velocityError.toFixed(3);
   $('yaw-error').textContent = sample.yawError.toFixed(3);
   chart.push(sample);
+  controls?.updateUI();
   const tracking = $('tracking-state');
   if (mode === 'getup') {
     tracking.textContent = sample.upright ? '已起身' : '恢复中';
@@ -129,6 +140,7 @@ function frame(now) {
   if (!simulation || !scene) return;
   const elapsed = previousFrame ? Math.min((now - previousFrame) / 1000, 0.12) : 0;
   previousFrame = now;
+  controls?.pollGamepad();
   if (running) {
     accumulator += elapsed;
     let steps = 0;
@@ -140,16 +152,11 @@ function frame(now) {
         steps++;
       }
       if (steps === 5) accumulator = 0;
-    } catch (error) {
-      showError(error);
-    }
+    } catch (error) { showError(error); }
   }
   scene.sync(simulation.data, command);
   scene.render();
-  if (now - previousHud > 100) {
-    updateHud(now);
-    previousHud = now;
-  }
+  if (now - previousHud > 100) { updateHud(now); previousHud = now; }
 }
 
 function showPolicy(next) {
@@ -184,71 +191,39 @@ async function selectPolicy(id) {
 }
 
 function bindControls() {
-  for (const key of ['vx', 'vy', 'wz']) {
-    $(key).addEventListener('input', () => updateCommand({ [key]: Number($(key).value) }, false));
-  }
-  $('stand-button').addEventListener('click', () => updateCommand({ vx: 0, vy: 0, wz: 0 }));
-  const presets = {
-    walk: { vx: 0.4, vy: 0, wz: 0 }, back: { vx: -0.3, vy: 0, wz: 0 },
-    left: { vx: 0, vy: 0.25, wz: 0 }, turn: { vx: 0, vy: 0, wz: 0.4 },
-  };
-  document.querySelectorAll('[data-preset]').forEach((button) => button.addEventListener('click', () => updateCommand(presets[button.dataset.preset])));
+  controls = new ViewerControls({
+    $, ranges: COMMAND_RANGES, onCommand: updateCommand,
+    onResume: () => { if (simulation && !running) togglePause(); }, onNotice: setNotice,
+  });
+  controls.install();
+  $('stand-button').addEventListener('click', () => controls.reset());
   document.querySelectorAll('[data-mode]').forEach((button) => button.addEventListener('click', () => setMode(button.dataset.mode)));
   $('pause-button').addEventListener('click', togglePause);
   $('reset-button').addEventListener('click', () => resetSimulation(mode === 'getup' ? 'fallen' : 'walking'));
   $('home-button').addEventListener('click', () => scene?.home(simulation.data));
-  $('walking-reset').addEventListener('click', () => { setMode('walk', false); resetSimulation('walking'); });
-  $('standing-reset').addEventListener('click', () => { setMode('walk', false); resetSimulation('standing'); });
+  $('walking-reset').addEventListener('click', () => resetSimulation('walking'));
+  $('standing-reset').addEventListener('click', () => resetSimulation('standing'));
   $('fallen-reset').addEventListener('click', () => resetSimulation('fallen'));
   $('push-button').addEventListener('click', () => simulation?.applyPush());
   $('show-collisions').addEventListener('change', (event) => scene?.showCollisions(event.target.checked));
   $('follow-camera').addEventListener('change', (event) => { if (scene) scene.follow = event.target.checked; });
   $('policy-select').addEventListener('change', (event) => selectPolicy(event.target.value));
-
-  const joystick = $('joystick');
-  const knob = $('joystick-knob');
-  let dragging = false;
-  const moveJoystick = (event) => {
-    if (!dragging) return;
-    const rect = joystick.getBoundingClientRect();
-    const radius = rect.width * 0.36;
-    let dx = event.clientX - (rect.left + rect.width / 2);
-    let dy = event.clientY - (rect.top + rect.height / 2);
-    const length = Math.hypot(dx, dy);
-    if (length > radius) { dx *= radius / length; dy *= radius / length; }
-    knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    updateCommand({ vx: -dy / radius * 0.8, vy: -dx / radius * 0.3 });
-  };
-  joystick.addEventListener('pointerdown', (event) => {
-    dragging = true;
-    joystick.setPointerCapture(event.pointerId);
-    moveJoystick(event);
-  });
-  joystick.addEventListener('pointermove', moveJoystick);
-  joystick.addEventListener('pointerup', () => { dragging = false; });
-  joystick.addEventListener('pointercancel', () => { dragging = false; });
-  joystick.addEventListener('dblclick', () => {
-    knob.style.transform = '';
-    updateCommand({ vx: 0, vy: 0 });
-  });
-
   window.addEventListener('keydown', (event) => {
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    const target = event.target;
+    if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName) || event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.toLowerCase();
-    if (key === ' ') { event.preventDefault(); if (!event.repeat) togglePause(); return; }
-    if (key === 'r') { if (!event.repeat) resetSimulation(mode === 'getup' ? 'fallen' : 'walking'); return; }
-    const increments = {
-      w: { vx: 0.05 }, s: { vx: -0.05 }, a: { vy: 0.05 }, d: { vy: -0.05 }, q: { wz: 0.05 }, e: { wz: -0.05 },
-    };
-    if (increments[key]) {
-      event.preventDefault();
-      const [axis, delta] = Object.entries(increments[key])[0];
-      updateCommand({ [axis]: command[axis] + delta });
-    }
+    if (key === ' ') { event.preventDefault(); if (!event.repeat) togglePause(); }
+    if (key === 'r') { event.preventDefault(); if (!event.repeat) resetSimulation(mode === 'getup' ? 'fallen' : 'walking'); }
   });
   document.addEventListener('visibilitychange', () => {
     previousFrame = performance.now();
     accumulator = 0;
+    if (document.hidden) {
+      if (running) { pausedByVisibility = true; togglePause(); }
+    } else if (pausedByVisibility) {
+      pausedByVisibility = false;
+      togglePause();
+    }
   });
 }
 
@@ -266,11 +241,14 @@ async function start() {
     simulation = await RoboRigoSimulation.create(assets, policy, assetUrl, (fraction, text) => progress(0.05 + fraction * 0.62, text));
     simulation.setCommand(command);
     scene = await RoboRigoScene.create($('viewport'), assets, simulation.model, assetUrl, (fraction, text) => progress(0.68 + fraction * 0.3, text));
+    robotDrag = new RobotDragController(scene, simulation, setNotice);
+    robotDrag.install();
     scene.home(simulation.data);
     scene.sync(simulation.data, command);
     scene.render();
+    setNotice();
     window.__ROBORIGO__ = {
-      simulation, scene, assets, command,
+      simulation, scene, assets, command, controls, drag: robotDrag,
       get policy() { return policy; },
       selectPolicy,
       reset: resetSimulation,
@@ -287,9 +265,7 @@ async function start() {
     rateStarted = previousFrame;
     setTimeout(() => $('loading-overlay').classList.add('done'), 180);
     requestAnimationFrame(frame);
-  } catch (error) {
-    showError(error);
-  }
+  } catch (error) { showError(error); }
 }
 
 start();

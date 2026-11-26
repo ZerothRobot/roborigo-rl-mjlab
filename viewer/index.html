@@ -33,15 +33,9 @@
             <button data-mode="getup">倒地自起</button>
           </div>
           <div class="toolbar-actions">
-            <button id="pause-button" class="icon-button" title="暂停 / 继续（Space）" aria-label="暂停">
-              <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
-            </button>
-            <button id="reset-button" class="icon-button" title="重新复位（R）" aria-label="复位">
-              <svg viewBox="0 0 24 24"><path d="M4 4v6h6M5.5 9A7.5 7.5 0 1 1 6 16.5"/></svg>
-            </button>
-            <button id="home-button" class="icon-button" title="重置相机" aria-label="重置相机">
-              <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M6 9v11h12V9M10 20v-6h4v6"/></svg>
-            </button>
+            <button id="pause-button" class="toolbar-text-button" title="暂停 / 继续（Space）" aria-label="暂停">暂停</button>
+            <button id="reset-button" class="toolbar-text-button" title="重新复位（R）" aria-label="复位">复位</button>
+            <button id="home-button" class="toolbar-text-button" title="重置相机" aria-label="重置相机">镜头</button>
           </div>
         </div>
         <div id="loading-overlay" class="loading-overlay">
@@ -53,6 +47,17 @@
         <div id="error-overlay" class="error-overlay hidden">
           <strong>评测器启动失败</strong>
           <pre id="error-detail"></pre>
+        </div>
+        <div id="interaction-notice" class="interaction-notice">拖拽机器人施加冲量 · 拖动空白旋转视角</div>
+        <div id="left-joystick" class="virtual-joystick joystick-left" role="group" aria-label="左虚拟摇杆，控制前后左右">
+          <div class="joystick-label"><strong>移动</strong><span>前后左右</span></div>
+          <div class="joystick-base"><i class="joystick-cross horizontal"></i><i class="joystick-cross vertical"></i><div class="joystick-knob"></div></div>
+          <output id="left-joystick-value">vx 0.00 · vy 0.00</output>
+        </div>
+        <div id="right-joystick" class="virtual-joystick joystick-right" role="group" aria-label="右虚拟摇杆，控制左右转向">
+          <div class="joystick-label"><strong>转向</strong><span>左右转向</span></div>
+          <div class="joystick-base"><i class="joystick-cross horizontal"></i><i class="joystick-cross vertical"></i><div class="joystick-knob"></div></div>
+          <output id="right-joystick-value">ω 0.00</output>
         </div>
         <div class="viewport-readouts">
           <div><span>根高度</span><strong id="root-height">—</strong><small>m</small></div>
@@ -74,33 +79,26 @@
           <div class="contract-line"><span>推理契约</span><strong>4 帧历史 · BF16 MLP · ODE Actor</strong></div>
         </section>
 
-        <section class="panel-section">
-          <div class="section-heading"><h2>速度指令</h2><button id="stand-button" class="text-button">清零</button></div>
+        <section class="panel-section command-section">
+          <div class="section-heading"><h2>运动指令</h2><button id="stand-button" class="text-button">清零</button></div>
+          <p class="control-copy">W/S 前后、A/D 横移、Q/E 转向；方向键也可移动。左摇杆移动，右摇杆转向。Space 暂停，R 复位。</p>
+          <div class="controller-status"><span>输入模式</span><output id="control-source">待命</output></div>
           <div class="slider-field">
-            <div><label for="vx">前后 <span>vx</span></label><output id="vx-value">0.35 <small>m/s</small></output></div>
-            <input id="vx" type="range" min="-0.5" max="0.8" step="0.01" value="0.35" />
-            <div class="range-labels"><span>−0.50</span><span>0.80</span></div>
-          </div>
-          <div class="slider-field">
-            <div><label for="vy">左右 <span>vy</span></label><output id="vy-value">0.00 <small>m/s</small></output></div>
-            <input id="vy" type="range" min="-0.3" max="0.3" step="0.01" value="0" />
-            <div class="range-labels"><span>−0.30</span><span>0.30</span></div>
+            <div><label for="command-speed-vx">vx 限幅</label><output id="command-speed-vx-value">0.40 m/s</output></div>
+            <input id="command-speed-vx" type="range" min="0" max="0.8" step="0.01" value="0.4" />
+            <div class="range-labels"><span>0</span><span>0.80 m/s</span></div>
           </div>
           <div class="slider-field">
-            <div><label for="wz">转向 <span>wz</span></label><output id="wz-value">0.00 <small>rad/s</small></output></div>
-            <input id="wz" type="range" min="-0.5" max="0.5" step="0.01" value="0" />
-            <div class="range-labels"><span>−0.50</span><span>0.50</span></div>
+            <div><label for="command-speed-vy">vy 限幅</label><output id="command-speed-vy-value">0.30 m/s</output></div>
+            <input id="command-speed-vy" type="range" min="0" max="0.3" step="0.01" value="0.3" />
+            <div class="range-labels"><span>0</span><span>0.30 m/s</span></div>
           </div>
-          <div class="preset-row">
-            <button data-preset="walk">前进</button><button data-preset="back">后退</button>
-            <button data-preset="left">左移</button><button data-preset="turn">转向</button>
+          <div class="slider-field">
+            <div><label for="command-speed-wz">ω 限幅</label><output id="command-speed-wz-value">0.50 rad/s</output></div>
+            <input id="command-speed-wz" type="range" min="0" max="0.5" step="0.01" value="0.5" />
+            <div class="range-labels"><span>0</span><span>0.50 rad/s</span></div>
           </div>
-          <div id="joystick" class="joystick" aria-label="XY 速度摇杆">
-            <div class="joystick-cross horizontal"></div><div class="joystick-cross vertical"></div>
-            <div class="joystick-rings"></div><div id="joystick-knob" class="joystick-knob"></div>
-            <span class="joystick-forward">W / 前</span><span class="joystick-hint">拖动摇杆</span>
-          </div>
-          <div class="keyboard-hint"><span><kbd>WASD</kbd> 平移</span><span><kbd>Q E</kbd> 转向</span><span><kbd>Space</kbd> 暂停</span></div>
+          <p class="speed-note">键盘满幅、摇杆线性；键盘 &gt; 手柄 &gt; 虚拟摇杆。最终指令仍截断到训练范围。</p>
         </section>
 
         <section class="panel-section">
@@ -109,7 +107,7 @@
             <button id="walking-reset">步态起点</button>
             <button id="standing-reset">标准站立</button>
             <button id="fallen-reset">倒地复位</button>
-            <button id="push-button" class="warning">施加推力</button>
+            <button id="push-button" class="warning">随机推力</button>
           </div>
           <label class="toggle-row"><span>显示原生碰撞网格<small>22 个权威 collision mesh</small></span><input id="show-collisions" type="checkbox" /><i></i></label>
           <label class="toggle-row"><span>跟随机器人<small>相机保持当前朝向</small></span><input id="follow-camera" type="checkbox" checked /><i></i></label>
