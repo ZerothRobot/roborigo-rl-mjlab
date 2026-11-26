@@ -1,16 +1,22 @@
 # Third-party notices
 
+## InstantAMP and the RoboRigo adaptation
+
+RoboRigo RL JAX derives from [InstantAMP](https://github.com/RoboticsResearchHubVN/InstantAMP), whose MIT copyright notice is retained in [`LICENSE`](LICENSE). The project, Python module and browser format names have been migrated without changing the ownership of upstream work.
+
+The RoboRigo MJCF, native STL meshes and converted clips under `assets/roborigo` and `data/roborigo` are project-specific adaptations of canonical RoboRigo inputs. Their conversion contract is recorded in [`ROBORIGO.md`](ROBORIGO.md); the Unitree G1 asset and motion notices below do not describe these RoboRigo files.
+
 ## XSoma
 
 InstantAMP is derived from XSoma (https://github.com/nico-bohlinger/xsoma, MIT License, Copyright (c) 2026 Nico Bohlinger): the world
 model, the BPTT policy update, the replay buffer, the optimizers, the critic, the motion prior, the reset banks and the trainer's
-structure (`instantamp/*.py`), and `tools/convert_motions.py` and `tools/download_meshes.sh`. Its copyright notice is kept in
+structure (`roborigo_rl_jax/*.py`), and `tools/convert_motions.py` and `tools/download_meshes.sh`. Its copyright notice is kept in
 [`LICENSE`](LICENSE).
 
 ## XMimic, BlinkMimic, InstantTrack and supermimic_vibed
 
-XSoma's world model, policy network, replay buffer, optimizers and rotation utilities (`instantamp/nets.py`, `instantamp/buffer.py`,
-`instantamp/optim.py`, `instantamp/rot.py`) and the structure of the trainer come from XMimic
+XSoma's world model, policy network, replay buffer, optimizers and rotation utilities (`roborigo_rl_jax/nets.py`, `roborigo_rl_jax/buffer.py`,
+`roborigo_rl_jax/optim.py`, `roborigo_rl_jax/rot.py`) and the structure of the trainer come from XMimic
 (https://github.com/nico-bohlinger/xmimic, MIT, same author as XSoma), whose code is in large part a port of BlinkMimic
 (https://github.com/fuyichen0725/blinkmimic), which derives from InstantTrack (https://github.com/Huy-Quang-Dao/instantTrack)
 and supermimic_vibed (https://github.com/zita-ch/supermimic_vibed). Those portions are used under their MIT Licenses:
@@ -93,7 +99,7 @@ SOFTWARE.
 - `assets/g1_mjlab.xml` is the Unitree G1 MJCF of mjlab 1.2.0 (https://github.com/mujocolab/mjlab,
   `src/mjlab/asset_zoo/robots/unitree_g1/xmls/g1.xml`, as supermimic_AMP ships it), unmodified (mjlab's main branch has since changed it). mjlab is distributed under the Apache License, Version 2.0
   ([`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt)).
-- `instantamp/env.py` and `instantamp/sim.py` reimplement, in JAX and MuJoCo Warp, the G1 AMP-Flat task of supermimic_AMP
+- `roborigo_rl_jax/env.py` and `roborigo_rl_jax/sim.py` reimplement, in JAX and MuJoCo Warp, the G1 AMP-Flat task of supermimic_AMP
   (https://github.com/JonnyDing/supermimic_AMP) and the mjlab components it builds on (the G1 actuator constants, the Unitree actuator
   model, the velocity command and the observation history). Formulas were ported; no code was copied.
 

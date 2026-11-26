@@ -208,7 +208,7 @@
     24.0
   ],
   "limitSources": {
-    "torque": "InstantAMP env.EFFORT / MJCF actuatorfrcrange",
+    "torque": "RoboRigo RL JAX env.EFFORT / MJCF actuatorfrcrange",
     "velocity": "roborigo-description/assets/roborigo/urdf/roborigo.urdf"
   },
   "frictionStatic": [

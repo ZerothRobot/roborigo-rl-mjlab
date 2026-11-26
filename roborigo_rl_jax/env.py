@@ -1,6 +1,6 @@
 """RoboRigo velocity-tracking and get-up environment as pure JAX functions shared by simulation and imagination.
 
-InstantAMP's collection, commands, observations, rewards, termination and recovery formulas are retained. Only the robot interface is
+RoboRigo RL JAX's collection, commands, observations, rewards, termination and recovery formulas are retained. Only the robot interface is
 replaced: 21 RoboRigo joints, its measured/default pose, PD/action scaling and effort/friction parameters, root height and body geometry.
 RoboRigo has no wrist joints, so the G1-only wrist-pose regularizer has no corresponding term here.
 
@@ -43,7 +43,7 @@ def _group(name):
 
 # Authoritative RoboRigo actuator snapshot: armature, peak effort, PD gains, raw-action scale, Coulomb and viscous friction.
 # No measured torque-speed curve exists in that snapshot. The Unitree curve is therefore disabled over the physical velocity range
-# (X1 is far above any finite joint velocity); effort clipping and measured friction remain active in InstantAMP's actuator equation.
+# (X1 is far above any finite joint velocity); effort clipping and measured friction remain active in RoboRigo RL JAX's actuator equation.
 _M = {
     "leg": (0.02649, 25.0, 100.0, 3.0, 0.125, 0.51, 0.0432),
     "lateral": (0.0067367, 10.0, 80.0, 2.5, 0.0625, 0.146, 0.0306),
@@ -91,7 +91,7 @@ def actuator_ctrl(q, qd, target):
     return q + (actuator_torque(q, qd, target) + KD * qd) / KP
 
 
-# ------------------------------------------------------------------ commands (InstantAMP's UniformVelocityCommand state machine)
+# ------------------------------------------------------------------ commands (RoboRigo RL JAX's UniformVelocityCommand state machine)
 # RoboRigo's AMP clips contain walking at about 0.38 m/s (95th percentile), running at about 0.72 m/s and lateral motion at about
 # 0.27 m/s. Keep the reference sampler but replace G1's range with the requested conservative RoboRigo baseline envelope.
 CMD_RANGE = np.asarray([[-0.5, 0.8], [-0.3, 0.3], [-0.5, 0.5]], np.float32)  # vx, vy, wz
@@ -172,12 +172,12 @@ def push_frame(hist, frame, fresh=None):
 # A robot that is up (or has been up in this episode) is ended by a net contact force above 1 N on a termination body. A robot that
 # starts down (a get-up reset) is not ended by contact, is given GETUP_S to rise, and is penalized for being low and tilted until it has
 # been up.
-# Preserve InstantAMP's height thresholds relative to each robot's standing base height: RoboRigo is 0.3617 m versus G1's 0.78 m.
+# Preserve upstream InstantAMP's height thresholds relative to each robot's standing base height: RoboRigo is 0.3617 m versus G1's 0.78 m.
 UP_HEIGHT, UP_TILT = 0.6 * DEFAULT_HEIGHT / 0.78, 0.3  # "up": base height and tilt; about 0.278 m and 45 degrees
 GETUP_S = 5.0
 GETUP_STEPS = int(GETUP_S / DT)
 CONTACT_FORCE = 1.0  # N
-# base, hips, shoulders, torso and arm ends: the RoboRigo analogues of InstantAMP's termination bodies. Feet, knees and shins are excluded.
+# base, hips, shoulders, torso and arm ends: the RoboRigo analogues of RoboRigo RL JAX's termination bodies. Feet, knees and shins are excluded.
 TERMINATION_BODIES = ("base_link", "left_thigh_roll_link", "left_thigh_yaw_link", "right_thigh_roll_link", "right_thigh_yaw_link",
                       "left_arm_yaw_link", "right_arm_yaw_link", "torso_link", "left_elbow_pitch_link", "right_elbow_pitch_link")  # fmt: skip
 
@@ -215,7 +215,7 @@ WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)  # empty: RoboRi
 TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = 1.0  # std (m/s) of the linear tracking kernel
 TRACK_ANG_STD = 3.14  # std (rad/s) of the yaw-rate part of the angular tracking kernel
-RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as InstantAMP, about 0.347 m
+RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as RoboRigo RL JAX, about 0.347 m
 
 
 class Kin(NamedTuple):

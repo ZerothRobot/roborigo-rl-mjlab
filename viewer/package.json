@@ -1,9 +1,9 @@
 {
-  "name": "roborigo-instantamp-viewer",
+  "name": "roborigo-rl-jax-viewer",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Native RoboRigo MuJoCo WASM evaluator for InstantAMP checkpoints",
+  "description": "Native MuJoCo WASM evaluator for RoboRigo RL JAX checkpoints",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 32643 --strictPort",
     "build": "vite build",

@@ -1,6 +1,6 @@
 import loadMujoco from '@mujoco/mujoco';
 import mujocoWasmUrl from '@mujoco/mujoco/mujoco.wasm?url';
-import { InstantAMPPolicy } from './policy.js';
+import { RoboRigoPolicy } from './policy.js';
 import { ObservationHistory, observationFrame, telemetry } from './observation.js';
 import { ActuatorMonitor } from './actuator-monitor.js';
 
@@ -186,7 +186,7 @@ export class RoboRigoSimulation {
 export async function loadViewerAssets(base) {
   const [assetsResponse, policy] = await Promise.all([
     fetch(`${base}robot/assets.json`),
-    InstantAMPPolicy.load(`${base}policy/latest.json`),
+    RoboRigoPolicy.load(`${base}policy/latest.json`),
   ]);
   if (!assetsResponse.ok) throw new Error(`assets.json: HTTP ${assetsResponse.status}`);
   const assets = await assetsResponse.json();

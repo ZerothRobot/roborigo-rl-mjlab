@@ -13,8 +13,8 @@ import jax.numpy as jnp  # noqa: E402
 import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
-from instantamp import amp, env  # noqa: E402
-from instantamp.sim import VelKinematics, build_scene, collider_points, unflatten  # noqa: E402
+from roborigo_rl_jax import amp, env  # noqa: E402
+from roborigo_rl_jax.sim import VelKinematics, build_scene, collider_points, unflatten  # noqa: E402
 
 
 def random_state(m, rng):
@@ -79,7 +79,7 @@ def test_default_pose_stands_on_the_floor():
     qpos[2], qpos[3], qpos[7:] = env.DEFAULT_HEIGHT, 1.0, env.DEFAULT_Q
     S = unflatten(jnp.asarray(qpos[None]), jnp.zeros((1, m.nv)))
     P, R, _, _ = kin.forward_vel(*S)
-    from instantamp.rot import mv3
+    from roborigo_rl_jax.rot import mv3
 
     z = np.asarray((P[0, frame] + mv3(R[0, frame], local))[:, 2]) - radius
     assert abs(z.min()) < 0.03, z.min()  # the soles touch the floor within a few cm

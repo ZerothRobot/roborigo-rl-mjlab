@@ -1,4 +1,4 @@
-"""Export an InstantAMP averaged actor for the dependency-free browser runtime.
+"""Export a RoboRigo RL JAX averaged actor for the dependency-free browser runtime.
 
 The browser manifest describes float32 tensors in a companion .bin file. Weights are
 pre-rounded to bfloat16 because nets.mlp_apply uses bfloat16 dots with fp32 output;
@@ -22,7 +22,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from instantamp import env, nets  # noqa: E402
+from roborigo_rl_jax import env, nets  # noqa: E402
 
 
 def bf16(x: np.ndarray) -> np.ndarray:
@@ -130,7 +130,7 @@ def main():
     integrated_delta = float(np.max(np.abs(np.asarray(js_integrated) - np.asarray(jax_integrated))))
 
     manifest = {
-        "format": "instantamp-browser-mlp-v1",
+        "format": "roborigo-rl-jax-browser-mlp-v1",
         "name": args.name,
         "label": f"RoboRigo · iteration {metadata.get('it', 'unknown')} · {args.which}",
         "sourceCheckpoint": checkpoint.name,
@@ -165,7 +165,7 @@ def main():
     }
     (args.out / f"{args.name}.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     golden = {
-        "format": "instantamp-browser-golden-v1",
+        "format": "roborigo-rl-jax-browser-golden-v1",
         "manifest": f"{args.name}.json",
         "rawObs": raw_obs.tolist(),
         "previousAction": previous.tolist(),

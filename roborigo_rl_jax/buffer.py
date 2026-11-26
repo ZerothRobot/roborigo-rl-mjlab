@@ -4,7 +4,7 @@ It keeps the latest steps of all envs in a ring. Collection adds one step at a t
 of consecutive steps of one env (`sample_windows`) and policy learning samples starting states for imagination
 (`sample_starts`).
 
-Leaves are the flattened transition record (see train.InstantAMP.record). The dynamics context xi and the observation history are stored in float16; states,
+Leaves are the flattened transition record (see train.RoboRigoRL.record). The dynamics context xi and the observation history are stored in float16; states,
 actions and the task context in float32 / int32. A transition j ends a world-model window when its env was done, or when the
 next transition does not start where it ended (a push overwrote the root velocity in between).
 """

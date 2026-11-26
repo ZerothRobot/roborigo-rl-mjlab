@@ -10,7 +10,7 @@ repository does:
   critic   fits TD(lambda) targets of the same imagined rollouts (detached): G_k = r_k + gamma (1 - d_k) ((1 - lambda) V(s_{k+1}) + lambda G_{k+1}),
            G_H = V(s_H), for `epochs` passes over the rollouts' steps in `minibatches` minibatches (SuperMimic's repository: 5 and 4).
 
-The critic sees the privileged state (train.InstantAMP.critic_in): the heading-invariant robot state, the command, the last action, the
+The critic sees the privileged state (train.RoboRigoRL.critic_in): the heading-invariant robot state, the command, the last action, the
 dynamics context xi, and the recovery state (whether the robot has been up, and the share of its time to rise that is left).
 """
 

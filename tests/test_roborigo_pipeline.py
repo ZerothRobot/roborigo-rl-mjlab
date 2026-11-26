@@ -1,4 +1,4 @@
-"""Numerical checks specific to the RoboRigo InstantAMP port, all on CPU and without importing the retired training project."""
+"""Numerical checks specific to the RoboRigo RL JAX port, all on CPU and without importing the retired training project."""
 
 from pathlib import Path
 import hashlib
@@ -10,10 +10,10 @@ import mujoco
 import numpy as np
 import pytest
 
-from instantamp import amp, critic, env, nets
-from instantamp.getup_amp import GetupDemos
-from instantamp.rot import quat_to_mat
-from instantamp.sim import Sim, contact_budget, native_hull_vertices
+from roborigo_rl_jax import amp, critic, env, nets
+from roborigo_rl_jax.getup_amp import GetupDemos
+from roborigo_rl_jax.rot import quat_to_mat
+from roborigo_rl_jax.sim import Sim, contact_budget, native_hull_vertices
 
 
 ROOT = Path(__file__).resolve().parents[1]

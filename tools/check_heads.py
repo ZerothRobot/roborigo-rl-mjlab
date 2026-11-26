@@ -13,8 +13,8 @@ import jax.numpy as jnp
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from instantamp import env  # noqa: E402
-from instantamp.sim import Sim, unflatten  # noqa: E402
+from roborigo_rl_jax import env  # noqa: E402
+from roborigo_rl_jax.sim import Sim, unflatten  # noqa: E402
 
 
 def main():

@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<mujoco model="roborigo_instantamp">
+<mujoco model="roborigo_rl_jax">
   <compiler angle="radian" meshdir="meshes" />
   <option timestep="0.005" gravity="0 0 -9.81" integrator="implicitfast" cone="pyramidal" iterations="10" ls_iterations="20" ccd_iterations="50" />
   <default>

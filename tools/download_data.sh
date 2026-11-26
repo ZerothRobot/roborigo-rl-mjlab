@@ -1,5 +1,5 @@
 #!/bin/bash
-# Download and convert the motion clips InstantAMP trains with (they are not part of the repository; their own licenses apply):
+# Legacy upstream utility: download and convert InstantAMP's original Unitree G1 clips (not used by current RoboRigo training).
 #
 #   data/amp/walk_run      30 walking / running / side-stepping clips of the G1 (156 s), the demos of the locomotion prior and the
 #                          upright reset frames. Source: legged_lab (github.com/zitongbai/legged_lab), GMR retargets of AMASS (ACCAD).

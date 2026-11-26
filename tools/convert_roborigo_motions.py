@@ -1,4 +1,4 @@
-"""Convert RoboRigo canonical motion NPZ files to InstantAMP's 50 Hz clip contract.
+"""Convert RoboRigo canonical motion NPZ files to RoboRigo RL JAX's 50 Hz clip contract.
 
 Input fields: fps, joint_names, body_names, joint_pos/vel, body_pos_w, body_quat_w (wxyz), body_lin_vel_w and body_ang_vel_w.
 Output fields: fps, root_pos, root_quat (xyzw), root_lin_vel, root_ang_vel (world), dof_pos and dof_vel in env.DOF order.
@@ -17,7 +17,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from instantamp import env  # noqa: E402
+from roborigo_rl_jax import env  # noqa: E402
 
 
 def convert(path: Path, out: Path, root_name: str, target_fps: int) -> dict:
@@ -86,7 +86,7 @@ def convert(path: Path, out: Path, root_name: str, target_fps: int) -> dict:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("source", type=Path, help="directory of canonical RoboRigo NPZ clips")
-    p.add_argument("out", type=Path, help="output directory of InstantAMP NPZ clips")
+    p.add_argument("out", type=Path, help="output directory of RoboRigo RL JAX NPZ clips")
     p.add_argument("--root", default="base_link")
     p.add_argument("--fps", type=int, default=50)
     args = p.parse_args()

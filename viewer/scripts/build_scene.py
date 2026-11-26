@@ -1,7 +1,7 @@
 """Build the browser MuJoCo scene from the native RoboRigo asset.
 
 Run tools/build_roborigo_asset.py with --out viewer/public/robot first. This script
-only adds InstantAMP's actuation/floor integration and exports renderer metadata and
+only adds RoboRigo RL JAX's actuation/floor integration and exports renderer metadata and
 reference-state initialization poses. The native meshes remain byte-for-byte intact.
 """
 
@@ -17,7 +17,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from instantamp import env  # noqa: E402
+from roborigo_rl_jax import env  # noqa: E402
 
 OUT = ROOT / "viewer" / "public" / "robot"
 
@@ -78,7 +78,7 @@ def main():
         raise FileNotFoundError(f"{source} is missing; run tools/build_roborigo_asset.py --out viewer/public/robot first")
     tree = ET.parse(source)
     root = tree.getroot()
-    root.set("model", "roborigo_instantamp")
+    root.set("model", "roborigo_rl_jax")
     root.find("compiler").set("meshdir", "meshes")
     option = root.find("option")
     if option is None:
@@ -182,7 +182,7 @@ def main():
         "effort": env.EFFORT.tolist(),
         # Authoritative roborigo.urdf <limit velocity>: 12 rad/s ankle, 24 rad/s otherwise.
         "velocityLimit": [12.0 if "ankle" in name else 24.0 for name in env.DOF],
-        "limitSources": {"torque": "InstantAMP env.EFFORT / MJCF actuatorfrcrange",
+        "limitSources": {"torque": "RoboRigo RL JAX env.EFFORT / MJCF actuatorfrcrange",
                          "velocity": "roborigo-description/assets/roborigo/urdf/roborigo.urdf"},
         "frictionStatic": env.FS.tolist(),
         "frictionDynamic": env.FD.tolist(),

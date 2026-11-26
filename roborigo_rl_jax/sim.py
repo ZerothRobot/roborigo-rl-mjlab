@@ -3,10 +3,10 @@
 The scene retains the authoritative RoboRigo bodies, inertials, joints, limits, native visual meshes and native collision meshes.
 Imagined clearances use the vertices of MuJoCo's exact compiled convex hulls, not the dense visual tessellation or separately simplified
 geometry. Foot collisions use condim 3, priority 1 and the authoritative nominal friction 1.0, while other colliders use condim 1.
-InstantAMP adds one position actuator per joint (measured kp/kd, effort range and armature), a ground plane, 5 ms implicitfast Newton
+RoboRigo RL JAX adds one position actuator per joint (measured kp/kd, effort range and armature), a ground plane, 5 ms implicitfast Newton
 integration and the reference domain randomization.
 
-A step keeps InstantAMP's sequence unchanged: noisy joint target, four physics substeps, rewards/termination, selective reset from motion
+A step keeps RoboRigo RL JAX's sequence unchanged: noisy joint target, four physics substeps, rewards/termination, selective reset from motion
 banks, command tick and pushes, then the four-frame observation update.
 """
 

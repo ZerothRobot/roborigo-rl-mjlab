@@ -1,6 +1,6 @@
-# RoboRigo InstantAMP port
+# RoboRigo RL JAX technical contract
 
-This directory is an independent port of pristine InstantAMP commit `9fc8031055a18d58e84d9de90639660e7aa6b491` (`roborigo/port` branch). It contains no modules, configs, checkpoints or experiment scripts from the retired RoboRigo BPTT project.
+RoboRigo RL JAX is adapted from pristine InstantAMP commit `9fc8031055a18d58e84d9de90639660e7aa6b491`. This document records the current robot, motion, simulation and training contract; the repository and Python package use the `roborigo-rl-jax` / `roborigo_rl_jax` names.
 
 ## What is adapted
 
@@ -39,7 +39,7 @@ Local and remote Linux validation: 11 passed. The untouched upstream checkout se
 python -m pip install -r requirements.txt
 # RTX 4090 24 GiB, native assets and requested command envelope:
 # Keep all 64 ordinary contacts per world; bound only the independent CCD scratch pool.
-python -m instantamp.train --log_dir runs/roborigo-4090-e4096-native-ccd16-2h --minutes 120 --num_envs 4096 --nccdmax 16 --imag_remat full
+python -m roborigo_rl_jax.train --log_dir runs/roborigo-rl-jax-4090-e4096-2h --minutes 120 --num_envs 4096 --nccdmax 16 --imag_remat full
 ```
 
 The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. `nconmax=64` remains unchanged, while `nccdmax=16` sizes Warp's independent CCD scratch pool instead of implicitly setting it to 64 per world. CCD overflow is accumulated across all four physics substeps and reported in training logs; `nccdmax=0` preserves the original allocation behavior. This capacity change is validated by overflow and aggregate contact checks, not by a claim of bitwise trajectory equality: native GPU contact reduction is not bitwise deterministic even between identical-capacity simulator instances. The 4096-environment native run reached iteration 600 with zero CCD overflow, about 9.06 GiB GPU memory and 2.953 iterations/s (12,096 environment steps/s) over the matched 250–600 interval. Full imagination rematerialization remains enabled. Checkpoints are written under the run's `ckpt` directory every two minutes.

@@ -1,9 +1,9 @@
-"""GIFs of an InstantAMP checkpoint: one walking clip (commands as in training, pushes on) and one get-up clip (an env that starts down).
+"""GIFs of a RoboRigo RL JAX checkpoint: one walking clip (commands as in training, pushes on) and one get-up clip (an env that starts down).
 
   bash tools/download_meshes.sh       (once)
-  python tools/render.py runs/instantamp [--ckpt 0014] [--walk_s 10 --getup_s 6] [--out figures/instantamp]
+  python tools/render.py runs/roborigo-rl-jax [--ckpt 0014] [--walk_s 10 --getup_s 6] [--out figures/roborigo_rl_jax]
 
-The rollout runs in the training simulator (instantamp/sim.py, averaged policy, no action noise); the frames are drawn with
+The rollout runs in the training simulator (roborigo_rl_jax/sim.py, averaged policy, no action noise); the frames are drawn with
 assets/g1_mjlab.xml and its visual meshes (assets/meshes). Rendering needs OpenGL (MUJOCO_GL=egl by default).
 """
 
@@ -24,9 +24,9 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 import sys  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from instantamp import env, nets  # noqa: E402
-from instantamp.evaluate import load  # noqa: E402
-from instantamp.sim import XML, Sim, unflatten  # noqa: E402
+from roborigo_rl_jax import env, nets  # noqa: E402
+from roborigo_rl_jax.evaluate import load  # noqa: E402
+from roborigo_rl_jax.sim import XML, Sim, unflatten  # noqa: E402
 
 MESH_DIR = os.path.join(os.path.dirname(XML), "meshes")
 W, H, FPS = 640, 400, 25

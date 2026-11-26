@@ -1,6 +1,6 @@
 """Adversarial motion prior (AMP, Peng et al. 2021) for RoboRigo, in JAX and on the world model's imagination.
 
-InstantAMP's discriminator, WGAN-GP loss, normalization and differentiable style reward are unchanged. A frame contains the 21 joint
+RoboRigo RL JAX's discriminator, WGAN-GP loss, normalization and differentiable style reward are unchanged. A frame contains the 21 joint
 positions and velocities, base angular velocity and gravity in the base frame, and feet/arm-end positions relative to the base in its
 heading frame: 21 + 21 + 3 + 3 + 12 = 60 values. RoboRigo has no wrist joints; its elbow-pitch links are the arm-end key bodies.
 """
@@ -17,7 +17,7 @@ import numpy as np
 from . import env, nets, optim
 from .rot import mv3, quat_to_mat, tr3, yaw_mat
 
-WRIST = tuple(env.WRIST_IDX)  # empty on RoboRigo; retained only for InstantAMP's feature-switch interface
+WRIST = tuple(env.WRIST_IDX)  # empty on RoboRigo; retained only for RoboRigo RL JAX's feature-switch interface
 KEPT = np.arange(env.J)
 KEY_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link", "left_elbow_pitch_link", "right_elbow_pitch_link")
 FRAME_DIM = 2 * len(KEPT) + 3 + 3 + 3 * len(KEY_BODIES)

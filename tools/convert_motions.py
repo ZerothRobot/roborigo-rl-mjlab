@@ -1,4 +1,6 @@
-"""Convert the motion clips of the AMP and recovery work to 50 Hz npz files in the G1's joint order (instantamp.env.DOF, 29 hinges).
+"""Legacy upstream G1 motion converter, retained for provenance; use convert_roborigo_motions.py for the current 21-joint robot.
+
+Convert the original AMP and recovery clips to 50 Hz npz files in the Unitree G1's 29-joint order.
 
 Two sources, both for the Unitree G1:
 
@@ -36,7 +38,7 @@ G1_DOF = ("left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_
           "waist_yaw", "waist_roll", "waist_pitch",
           "left_shoulder_pitch", "left_shoulder_roll", "left_shoulder_yaw", "left_elbow", "left_wrist_roll", "left_wrist_pitch",
           "left_wrist_yaw", "right_shoulder_pitch", "right_shoulder_roll", "right_shoulder_yaw", "right_elbow", "right_wrist_roll",
-          "right_wrist_pitch", "right_wrist_yaw")  # fmt: skip. instantamp.env.DOF, without importing JAX
+          "right_wrist_pitch", "right_wrist_yaw")  # fmt: skip. Original upstream G1 DOF order, independent of the current RoboRigo package.
 
 
 class NumpyUnpickler(pickle.Unpickler):

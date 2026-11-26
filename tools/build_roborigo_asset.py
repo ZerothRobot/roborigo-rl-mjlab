@@ -5,7 +5,7 @@ is performed. MuJoCo therefore compiles the same native convex collision hulls a
 vertices for imagined clearance instead of inserting the dense visual tessellation into every differentiable geometry evaluation.
 
 Only training integration is changed: visual geoms are retained, collision geoms receive the RoboRigo condim/friction contract, the two
-canonically overlapping same-side knee/ankle pairs are excluded, joint friction is left to InstantAMP's actuator equation, foot sites are
+canonically overlapping same-side knee/ankle pairs are excluded, joint friction is left to RoboRigo RL JAX's actuator equation, foot sites are
 added, and the source torque actuators/sensors are replaced by sim.py.
 """
 
@@ -86,7 +86,7 @@ def main():
             elif name.endswith("_visual_0"):
                 visual_count += 1
         for joint in body.findall("joint"):
-            # Friction is modeled once by env.actuator_torque, as in InstantAMP, rather than once here and once there.
+            # Friction is modeled once by env.actuator_torque, as in RoboRigo RL JAX, rather than once here and once there.
             joint.set("damping", "0")
             joint.set("frictionloss", "0")
         if foot:

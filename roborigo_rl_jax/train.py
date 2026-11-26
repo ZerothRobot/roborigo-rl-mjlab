@@ -1,5 +1,5 @@
-"""InstantAMP training: a world-model learner (SuperMimic's method in XSoma's JAX implementation) with adversarial motion priors on the
-Unitree G1 AMP-Flat environment (env.py, sim.py).
+"""RoboRigo RL JAX training: a world-model learner (SuperMimic's method in XSoma's JAX implementation) with adversarial motion priors on the
+RoboRigo velocity-tracking and fall-recovery environment (env.py, sim.py).
 
 One iteration: collect `env_steps` steps of all envs; `amp_disc_steps` steps of each motion prior's critic; `wm_batches` world-model fits;
 `pi_updates` policy updates, each the gradient of the discounted return of `horizon` imagined steps (BPTT through the world model), plus
@@ -147,12 +147,12 @@ class Config:
     log_every: int = 50  # iterations per log line
     ckpt_minutes: float = 2.0
     seed: int = 0
-    log_dir: str = "runs/instantamp"
-    jax_cache: str = "~/.cache/instantamp/jax"
+    log_dir: str = "runs/roborigo-rl-jax"
+    jax_cache: str = "~/.cache/roborigo-rl-jax/jax"
     xla_flags: str = "--xla_gpu_enable_triton_gemm=false"
 
 
-class InstantAMP:
+class RoboRigoRL:
     def __init__(self, cfg: Config):
         self.cfg = c = cfg
         set_jax(c.jax_cache)
@@ -665,7 +665,7 @@ def save_policy(path, carry, meta, ode=None):
 
 
 def parse(argv=None) -> Config:
-    p = argparse.ArgumentParser(description="InstantAMP: train RoboRigo velocity tracking and fall recovery through its learned world model.")
+    p = argparse.ArgumentParser(description="RoboRigo RL JAX: train RoboRigo velocity tracking and fall recovery through its learned world model.")
     for f in dataclasses.fields(Config):
         p.add_argument(f"--{f.name}", type=type(f.default), default=f.default)
     return Config(**vars(p.parse_args(argv)))
@@ -680,14 +680,14 @@ def main(argv=None):
     os.makedirs(os.path.join(cfg.log_dir, "ckpt", "full"), exist_ok=True)
     with open(os.path.join(cfg.log_dir, "config.json"), "w") as f:
         json.dump(dataclasses.asdict(cfg), f, indent=1)
-    xs = InstantAMP(cfg)
+    xs = RoboRigoRL(cfg)
     carry = xs.init(jax.random.PRNGKey(cfg.seed))
-    print(f"[instantamp] {cfg.num_envs} envs, world-model input {xs.wm_in}, actor input {env.OBS_DIM}, "
+    print(f"[roborigo-rl-jax] {cfg.num_envs} envs, world-model input {xs.wm_in}, actor input {env.OBS_DIM}, "
           f"buffer {sum(v.nbytes for v in jax.tree.leaves(carry['buf'])) / 2**30:.2f} GiB, "
           f"contacts {xs.sim.naconmax}, CCD {xs.sim.naccdmax}, device {jax.devices()[0]}", flush=True)  # fmt: skip
     t_c = time.time()
     progs = xs.compile_programs(carry)
-    print(f"[instantamp] compile {time.time() - t_c:.0f} s, start-up {time.time() - t_launch:.0f} s", flush=True)
+    print(f"[roborigo-rl-jax] compile {time.time() - t_c:.0f} s, start-up {time.time() - t_launch:.0f} s", flush=True)
     gc.collect()
     gc.freeze()
     logf = open(os.path.join(cfg.log_dir, "log.jsonl"), "a", buffering=1)

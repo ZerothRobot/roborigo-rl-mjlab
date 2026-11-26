@@ -1,8 +1,8 @@
-"""Evaluate InstantAMP checkpoints (ckpt/NNNN.npz of train.py) in the simulator: the averaged policy without noise, `n` envs, `seconds`
+"""Evaluate RoboRigo RL JAX checkpoints (ckpt/NNNN.npz of train.py) in the simulator: the averaged policy without noise, `n` envs, `seconds`
 of simulation (20-s episodes; resets, pushes and shoves as in training). Per checkpoint: weighted reward terms per env-second, the share of episodes that
 start up and end in a fall, the share of episodes that start down in which the robot rises, and the mean |v_xy - cmd_xy| while up.
 
-  python -m instantamp.evaluate runs/instantamp [--n 1024 --seconds 20 --which avg --last 3]
+  python -m roborigo_rl_jax.evaluate runs/roborigo-rl-jax [--n 1024 --seconds 20 --which avg --last 3]
 """
 
 from __future__ import annotations

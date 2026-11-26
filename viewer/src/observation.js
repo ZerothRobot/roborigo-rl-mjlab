@@ -67,7 +67,7 @@ export class ObservationHistory {
 export function telemetry(qpos, qvel, command) {
   const yaw = rootYaw(qpos);
   const c = Math.cos(yaw), s = Math.sin(yaw);
-  // World linear velocity -> root heading frame, exactly as instantamp.evaluate.
+  // World linear velocity -> root heading frame, exactly as roborigo_rl_jax.evaluate.
   const vx = c * qvel[0] + s * qvel[1];
   const vy = -s * qvel[0] + c * qvel[1];
   const target = actorCommand(command, yaw);

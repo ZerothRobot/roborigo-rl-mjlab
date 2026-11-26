@@ -1,10 +1,10 @@
-# RoboRigo InstantAMP Viewer
+# RoboRigo RL JAX Viewer
 
-类似 `roborigo-web` 的纯浏览器仿真评测窗口，但只保留 RoboRigo InstantAMP 相关链路：
+类似 `roborigo-web` 的纯浏览器仿真评测窗口，但只保留 RoboRigo RL JAX 相关链路：
 
 - **MuJoCo 3.16 WASM**：真实物理，5 ms × 4 substeps，50 Hz 策略控制。
 - **原生 RoboRigo**：22 个视觉网格、22 个碰撞网格、22 份逐字节复制的权威 STL。
-- **InstantAMP Actor**：288 维输入（4 × 72）、BF16 MLP、ODE action integration、观测归一化。
+- **RoboRigo RL JAX Actor**：288 维输入（4 × 72）、BF16 MLP、ODE action integration、观测归一化。
 - **Three.js**：原始外观与材质；可叠加原生 collision mesh 线框。
 - **无后端**：策略推理和物理均在浏览器内运行。
 
@@ -18,8 +18,8 @@
 ## 启动
 
 ```powershell
-cd C:\Users\admin\Documents\ZerothRobot\roborigo-instantamp\viewer
-npm install
+cd roborigo-rl-jax/viewer
+npm ci
 npm run dev
 ```
 
@@ -59,7 +59,7 @@ npm run build       # 生产构建到 viewer/dist
 
 ## 替换 checkpoint
 
-InstantAMP checkpoint 不需要 ONNX。导出器生成 float32 tensor binary、manifest 和数值 golden：
+RoboRigo RL JAX checkpoint 不需要 ONNX。导出器生成 float32 tensor binary、manifest 和数值 golden：
 
 在仓库根目录运行：
 
@@ -76,7 +76,7 @@ InstantAMP checkpoint 不需要 ONNX。导出器生成 float32 tensor binary、m
 
 ```powershell
 .venv\Scripts\python.exe tools\build_roborigo_asset.py `
-  --source C:\Users\admin\Documents\ZerothRobot\roborigo-description\assets\roborigo\mjcf\roborigo.xml `
+  --source C:\path\to\roborigo-description\assets\roborigo\mjcf\roborigo.xml `
   --out viewer\public\robot
 .venv\Scripts\python.exe viewer\scripts\build_scene.py
 ```
@@ -106,4 +106,4 @@ InstantAMP checkpoint 不需要 ONNX。导出器生成 float32 tensor binary、m
 - 12550／8550 策略导出时，8 组随机输入的 JavaScript 等价实现与 JAX 的 raw／ODE action 最大绝对误差分别约 `4.77e-7`／`2.38e-7`；Node 测试再次验证两份实际 JS。
 - 单帧 72 维与当前训练源码一致：陀螺仪 3、投影重力 3、根系速度指令 3、`q-defaultQ` 21、`qd` 21、上一动作 21；4 帧组成 288 维。
 - 页面使用**名义参数、无观测噪声、无域随机化**；它不是一个 4096 环境的 Warp 批量训练器。
-- WASM 与 GPU Warp 的接触求解和浮点结果不会逐位相同；交互评测应与 `instantamp.evaluate` 的批量统计配合使用。
+- WASM 与 GPU Warp 的接触求解和浮点结果不会逐位相同；交互评测应与 `roborigo_rl_jax.evaluate` 的批量统计配合使用。

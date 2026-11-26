@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "generatedAt": "2026-11-26T12:06:26.666Z",
+  "generatedAt": "2026-11-26T12:49:13.246Z",
   "policy": {
     "label": "RoboRigo · iteration 12550 · avg",
     "iteration": 12550
@@ -21,7 +21,7 @@
     "overSteps": "Number of 5 ms physics substeps with at least one joint beyond its threshold."
   },
   "limitSources": {
-    "torque": "InstantAMP env.EFFORT / MJCF actuatorfrcrange",
+    "torque": "RoboRigo RL JAX env.EFFORT / MJCF actuatorfrcrange",
     "velocity": "roborigo-description/assets/roborigo/urdf/roborigo.urdf"
   },
   "qfrcVersusActuatorForceMaxError": 0,

@@ -14,7 +14,7 @@ export default defineConfig({
     port: 32643,
     strictPort: true,
     watch: {
-      ignored: ['**/public/robot/meshes/**', '**/public/policy/*.bin', '**/node_modules/**'],
+      ignored: ['**/.tmp/**', '**/reports/**', '**/public/robot/meshes/**', '**/public/policy/*.bin', '**/node_modules/**'],
     },
   },
 });

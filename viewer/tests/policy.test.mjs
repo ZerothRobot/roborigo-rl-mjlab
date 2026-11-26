@@ -2,19 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { InstantAMPPolicy } from '../src/policy.js';
+import { RoboRigoPolicy } from '../src/policy.js';
 
 const root = new URL('../public/policy/', import.meta.url);
 const manifest = JSON.parse(await readFile(new URL('latest.json', root), 'utf8'));
 const golden = JSON.parse(await readFile(new URL('golden.json', root), 'utf8'));
 const buffer = await readFile(new URL('latest.bin', root));
 const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-const policy = new InstantAMPPolicy(manifest, arrayBuffer);
+const policy = new RoboRigoPolicy(manifest, arrayBuffer);
 const alternateManifest = JSON.parse(await readFile(new URL('8550/latest.json', root), 'utf8'));
 const alternateGolden = JSON.parse(await readFile(new URL('8550/golden.json', root), 'utf8'));
 const alternateBuffer = await readFile(new URL('8550/latest.bin', root));
 const alternateArrayBuffer = alternateBuffer.buffer.slice(alternateBuffer.byteOffset, alternateBuffer.byteOffset + alternateBuffer.byteLength);
-const alternatePolicy = new InstantAMPPolicy(alternateManifest, alternateArrayBuffer);
+const alternatePolicy = new RoboRigoPolicy(alternateManifest, alternateArrayBuffer);
 
 function maxDelta(a, b) {
   assert.equal(a.length, b.length);

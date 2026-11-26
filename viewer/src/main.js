@@ -2,7 +2,7 @@ import './style.css';
 import { loadViewerAssets, RoboRigoSimulation } from './simulator.js';
 import { RoboRigoScene } from './scene.js';
 import { TelemetryChart } from './telemetry.js';
-import { InstantAMPPolicy } from './policy.js';
+import { RoboRigoPolicy } from './policy.js';
 import { ViewerControls } from './controls.js';
 import { RobotDragController } from './robot-drag.js';
 import { MotorPanel } from './motor-panel.js';
@@ -176,7 +176,7 @@ async function selectPolicy(id) {
   if (running) togglePause();
   picker.disabled = true;
   try {
-    const next = await InstantAMPPolicy.load(POLICY_URLS[id]);
+    const next = await RoboRigoPolicy.load(POLICY_URLS[id]);
     policy = next;
     simulation.policy = next;
     showPolicy(next);

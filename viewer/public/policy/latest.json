@@ -1,5 +1,5 @@
 {
-  "format": "instantamp-browser-mlp-v1",
+  "format": "roborigo-rl-jax-browser-mlp-v1",
   "name": "latest",
   "label": "RoboRigo \u00b7 iteration 12550 \u00b7 avg",
   "sourceCheckpoint": "roborigo-0030.npz",
