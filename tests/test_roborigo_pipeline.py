@@ -4,6 +4,7 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
+import mujoco
 import numpy as np
 import pytest
 
@@ -61,6 +62,21 @@ def test_reset_banks_and_amp_windows(sim):
     assert getup.n_windows > 0
     down = getup.sample(jax.random.PRNGKey(3), 8)
     assert down.shape == (8, 10, 60) and bool(jnp.isfinite(down).all())
+
+
+def test_persistent_source_knee_foot_contacts_are_excluded(sim):
+    pairs = {frozenset((side + "_knee_link", side + "_ankle_roll_link")) for side in ("left", "right")}
+    assert sim.m.nexclude == len(pairs)
+    for bank in (GAIT, RECOVERY):
+        for path in bank.glob("*.npz"):
+            with np.load(path, allow_pickle=False) as z:
+                for k in (0, len(z["dof_pos"]) // 2, len(z["dof_pos"]) - 1):
+                    data = mujoco.MjData(sim.m)
+                    data.qpos[:] = np.concatenate([z["root_pos"][k], z["root_quat"][k], z["dof_pos"][k]])
+                    mujoco.mj_forward(sim.m, data)
+                    for c in data.contact:
+                        bodies = {sim.m.body(int(sim.m.geom_bodyid[g])).name.removeprefix("robot_") for g in c.geom}
+                        assert not any(pair <= bodies for pair in pairs), (path, k, bodies)
 
 
 def test_world_model_inverse_updates_and_actor_reward_gradient(sim):

@@ -5,7 +5,7 @@ This directory is an independent port of pristine InstantAMP commit `9fc8031055a
 ## What is adapted
 
 - RoboRigo's 21 joints, non-mirrored axes/limits, default standing pose, base height, actuator armature/effort/PD/action-scale/friction.
-- `assets/roborigo/roborigo.xml`: authoritative bodies, inertials and joints with 22 reduced convex collision meshes. Source and generated MJCF differ by `0.0` in mass, inertia, CoM, inertial quaternion, joint axis, range and position. Real simulation and imagined clearance consume the same mesh vertices.
+- `assets/roborigo/roborigo.xml`: authoritative bodies, inertials and joints with 22 reduced convex collision meshes. Source and generated MJCF differ by `0.0` in mass, inertia, CoM, inertial quaternion, joint axis, range and position. Real simulation and imagined clearance consume the same mesh vertices. The two same-side knee/ankle-roll pairs are excluded because the authoritative full collision meshes already penetrate throughout the canonical motion banks; all other self-collisions and foot-ground contacts remain enabled.
 - `data/roborigo/gait`: 14 clips, 26,188 frames / 523.76 s at 50 Hz.
 - `data/roborigo/recovery`: 8 clips, 2,549 frames / 50.98 s at 50 Hz.
 - AMP uses 60 features: 21 joint positions + 21 velocities + base angular velocity (3) + gravity (3) + four key-body positions (12). Arm ends replace wrist key bodies; there is no wrist reward.
@@ -30,14 +30,16 @@ JAX_PLATFORMS=cpu python -m pytest tests -q
 python tools/check_heads.py --n 1024 --steps 100
 ```
 
-Local validation of this port: 8 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update.
+Local validation of this port: 9 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, exclusion of the persistent source knee/foot overlaps across both motion banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update.
 
 ## Train
 
 ```bash
 python -m pip install -r requirements.txt
 # Validated on an RTX 4090 24 GiB:
-python -m instantamp.train --log_dir runs/roborigo-4090-e2560 --minutes 30 --num_envs 2560 --imag_remat full
+python -m instantamp.train --log_dir runs/roborigo-4090-e2560-contactfix --minutes 30 --num_envs 2560 --imag_remat full
 ```
 
 The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. Full imagination rematerialization and 2560 environments keep the RoboRigo mesh contacts and BPTT within 24 GiB; 4096, 3584 and 3072 environments exhausted GPU memory during startup. The unmodified upstream defaults (`4096`, `imag_remat=none`) remain available for GPUs with more memory. Checkpoints are written under the run's `ckpt` directory every two minutes.
+
+The earlier `roborigo-4090-e2560` run predates the two contact exclusions and is retained only as a comparison baseline. Its full checkpoint contains a world model and optimizer state learned under the old contact dynamics, so the contact-fixed run starts cleanly rather than resuming that state.

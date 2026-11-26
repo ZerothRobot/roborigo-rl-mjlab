@@ -27,6 +27,9 @@ FOOT_SITES = {
     "left_ankle_roll_link": (0.00730, 0.0, -0.03287),
     "right_ankle_roll_link": (0.00730, 0.0, -0.03287),
 }
+# The authoritative full collision meshes already penetrate for these non-adjacent pairs throughout the canonical
+# gait/recovery banks. Exclude only those pairs; all foot-ground and other robot self-collisions remain enabled.
+OVERLAPPING_SOURCE_PAIRS = tuple((side + "_knee_link", side + "_ankle_roll_link") for side in ("left", "right"))
 
 
 def sha256(path: Path) -> str:
@@ -118,6 +121,15 @@ def main() -> None:
                                          "pos": pos, "size": "0.005"})
         if body_name == "base_link":
             body.set("pos", "0 0 0.3617")
+
+    contact = root.find("contact")
+    if contact is None:
+        contact = ET.Element("contact")
+        root.insert(list(root).index(root.find("worldbody")), contact)
+    existing = {frozenset((e.get("body1"), e.get("body2"))) for e in contact.findall("exclude")}
+    for pair in OVERLAPPING_SOURCE_PAIRS:
+        if frozenset(pair) not in existing:
+            ET.SubElement(contact, "exclude", {"body1": pair[0], "body2": pair[1]})
 
     for tag in ("actuator", "sensor"):
         for e in list(root.findall(tag)):

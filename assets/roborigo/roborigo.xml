@@ -30,6 +30,10 @@
     <mesh name="right_arm_yaw_link_collision" content_type="model/stl" file="meshes/right_arm_yaw_link.stl" />
     <mesh name="right_elbow_pitch_link_collision" content_type="model/stl" file="meshes/right_elbow_pitch_link.stl" />
   </asset>
+  <contact>
+    <exclude body1="left_knee_link" body2="left_ankle_roll_link" />
+    <exclude body1="right_knee_link" body2="right_ankle_roll_link" />
+  </contact>
   <worldbody>
     <body name="base_link" pos="0 0 0.3617">
       <freejoint name="floating_base_joint" />
