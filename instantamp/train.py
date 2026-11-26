@@ -68,8 +68,8 @@ class Config:
     num_envs: int = 4096
     nconmax: int = 64  # contacts per world (self-collisions included)
     njmax: int = 640  # constraint rows per world
-    walk_dir: str = "data/amp/walk_run"  # walking / running clips: reset frames of the upright starts
-    floor_dir: str = "data/recovery/lafan1"  # get-up clips: their not-up frames are the floor starts
+    walk_dir: str = "data/roborigo/gait"  # walking clips: reset frames of the upright starts
+    floor_dir: str = "data/roborigo/recovery"  # get-up clips: their not-up frames are the floor starts
     reset_floor: float = 0.2  # share of resets that start down, in a not-up frame of a get-up clip
     prob_shove: float = 0.2  # share of the upright resets that get a kick of the root and joint velocities
     push: int = 1  # the root's world xy velocity overwritten with U[-1, 1] m/s every 5 to 10 s
