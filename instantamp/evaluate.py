@@ -62,14 +62,14 @@ def main(argv=None):
             moving = (jnp.linalg.norm(s.c_obs[:, :2], axis=-1) + jnp.abs(s.c_obs[:, 2])) > 0.1
             measured = upright & moving
             err = jnp.linalg.norm(vb - s.c_obs[:, :2], axis=-1)
-            yaw_err = jnp.abs(s1.w[:, 2] - s.c_obs[:, 2])
+            yaw_err = jnp.abs(S1[3][:, 2] - s.c_obs[:, 2])
             fin = (tr.terminated | tr.truncated).astype(jnp.float32)
             up_ep, down_ep = fin * ~s.down, fin * s.down
             rose = s.was_up | env.is_up(S1[0][:, 2], S1[1])
             acc = {"parts": acc["parts"] + tr.parts.sum(0), "steps": acc["steps"] + a.n,
                    "ep_up": acc["ep_up"] + up_ep.sum(), "fall_up": acc["fall_up"] + (up_ep * tr.terminated).sum(),
                    "ep_down": acc["ep_down"] + down_ep.sum(), "rose": acc["rose"] + (down_ep * rose).sum(),
-                   "len_sum": acc["len_sum"] + ((s.steps + 1) * fin).sum(), "done": acc["done"] + fin.sum(),
+                   "len_sum": acc["len_sum"] + ((s.t + 1) * fin).sum(), "done": acc["done"] + fin.sum(),
                    "move_err": acc["move_err"] + (err * measured).sum(), "yaw_err": acc["yaw_err"] + (yaw_err * measured).sum(),
                    "n_move": acc["n_move"] + measured.sum(),
                    "err": acc["err"] + (err * upright).sum(), "n_err": acc["n_err"] + upright.sum()}  # fmt: skip
