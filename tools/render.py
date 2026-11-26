@@ -38,8 +38,7 @@ def visual_model():
     if os.path.basename(XML) == "g1_mjlab.xml":
         spec.meshdir = MESH_DIR
     else:
-        # RoboRigo's self-contained MJCF resolves meshes/... itself. Render only its native visual geoms, not translucent collision overlays.
-        spec.meshdir = ""
+        # Keep RoboRigo's compiler meshdir="meshes": its mesh entries are native STL basenames. Remove only collision overlays.
         for g in [g for g in spec.geoms if g.contype > 0 or g.conaffinity > 0]:
             spec.delete(g)
     for k in list(spec.keys):
