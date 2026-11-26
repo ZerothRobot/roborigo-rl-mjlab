@@ -59,19 +59,26 @@ def main(argv=None):
             v = S1[2]
             vb = jnp.stack((jnp.cos(yaw) * v[:, 0] + jnp.sin(yaw) * v[:, 1], -jnp.sin(yaw) * v[:, 0] + jnp.cos(yaw) * v[:, 1]), -1)
             upright = s.was_up & env.is_up(S1[0][:, 2], S1[1])
+            moving = (jnp.linalg.norm(s.c_obs[:, :2], axis=-1) + jnp.abs(s.c_obs[:, 2])) > 0.1
+            measured = upright & moving
             err = jnp.linalg.norm(vb - s.c_obs[:, :2], axis=-1)
+            yaw_err = jnp.abs(s1.w[:, 2] - s.c_obs[:, 2])
             fin = (tr.terminated | tr.truncated).astype(jnp.float32)
             up_ep, down_ep = fin * ~s.down, fin * s.down
             rose = s.was_up | env.is_up(S1[0][:, 2], S1[1])
             acc = {"parts": acc["parts"] + tr.parts.sum(0), "steps": acc["steps"] + a.n,
                    "ep_up": acc["ep_up"] + up_ep.sum(), "fall_up": acc["fall_up"] + (up_ep * tr.terminated).sum(),
                    "ep_down": acc["ep_down"] + down_ep.sum(), "rose": acc["rose"] + (down_ep * rose).sum(),
+                   "len_sum": acc["len_sum"] + ((s.steps + 1) * fin).sum(), "done": acc["done"] + fin.sum(),
+                   "move_err": acc["move_err"] + (err * measured).sum(), "yaw_err": acc["yaw_err"] + (yaw_err * measured).sum(),
+                   "n_move": acc["n_move"] + measured.sum(),
                    "err": acc["err"] + (err * upright).sum(), "n_err": acc["n_err"] + upright.sum()}  # fmt: skip
             return (s1, acc), None
 
         s = sim.init(key)
         z = jnp.zeros(())
-        acc = {"parts": jnp.zeros((len(env.TERMS),)), "steps": z, "ep_up": z, "fall_up": z, "ep_down": z, "rose": z, "err": z, "n_err": z}
+        acc = {"parts": jnp.zeros((len(env.TERMS),)), "steps": z, "ep_up": z, "fall_up": z, "ep_down": z, "rose": z,
+               "len_sum": z, "done": z, "move_err": z, "yaw_err": z, "n_move": z, "err": z, "n_err": z}
         (_, acc), _ = jax.lax.scan(body, (s, acc), jax.random.split(key, int(a.seconds / env.DT)))
         return acc
 
@@ -84,10 +91,14 @@ def main(argv=None):
         rec = {"ckpt": os.path.basename(path), **json.load(open(path[:-4] + ".json")),
                **{f"rew_{k}": float(v) for k, v in zip(env.TERMS, per_s)},
                "fall_rate": float(acc["fall_up"] / max(acc["ep_up"], 1)), "getup_rate": float(acc["rose"] / max(acc["ep_down"], 1)),
-               "down_episodes": float(acc["ep_down"]), "vel_err": float(acc["err"] / max(acc["n_err"], 1))}  # fmt: skip
+               "ep_len": float(acc["len_sum"] / max(acc["done"], 1)),
+               "down_episodes": float(acc["ep_down"]), "vel_err": float(acc["err"] / max(acc["n_err"], 1)),
+               "vel_err_moving": float(acc["move_err"] / max(acc["n_move"], 1)),
+               "yaw_err_moving": float(acc["yaw_err"] / max(acc["n_move"], 1))}  # fmt: skip
         out.write(json.dumps(rec) + "\n")
         out.flush()
-        print(f"{rec['ckpt']} it {rec['it']} | lin {rec['rew_track_lin']:.3f} ang {rec['rew_track_ang']:.3f} | |v-cmd| {rec['vel_err']:.3f} m/s | "
+        print(f"{rec['ckpt']} it {rec['it']} | len {rec['ep_len']:.0f} | lin {rec['rew_track_lin']:.3f} ang {rec['rew_track_ang']:.3f} | "
+              f"moving |v-cmd| {rec['vel_err_moving']:.3f} m/s yaw {rec['yaw_err_moving']:.3f} rad/s | "
               f"falls {rec['fall_rate']:.3f} of upright starts | get-up {rec['getup_rate']:.3f} of {rec['down_episodes']:.0f} down starts", flush=True)  # fmt: skip
 
 
