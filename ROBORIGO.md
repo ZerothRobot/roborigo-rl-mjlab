@@ -9,6 +9,8 @@ RoboRigo RL JAX is adapted from pristine InstantAMP commit `9fc8031055a18d58e84d
 - Velocity commands retain InstantAMP's uniform sampler and 3–8 s resampling but use the requested conservative RoboRigo baseline envelope: `vx=[-0.5,0.8] m/s`, `vy=[-0.3,0.3] m/s`, `wz=[-0.5,0.5] rad/s`. For reference, the clips' 95th-percentile speeds are about 0.38 m/s for walking, 0.72 m/s for running and 0.27 m/s for lateral motion; the previous G1 range (`vx` up to 3.0 m/s) is not used.
 - `data/roborigo/gait`: 14 clips, 26,188 frames / 523.76 s at 50 Hz.
 - `data/roborigo/recovery`: 8 clips, 2,549 frames / 50.98 s at 50 Hz.
+
+The NPZ motion clips are local runtime inputs and are intentionally excluded from GitHub. Place them at the paths above before running the complete tests or training; the browser viewer does not require them.
 - AMP uses 60 features: 21 joint positions + 21 velocities + base angular velocity (3) + gravity (3) + four key-body positions (12). Arm ends replace wrist key bodies; there is no wrist reward.
 
 The InstantAMP ODE actor, world model, 48-step imagination, critic, PPO mixture, WGAN-GP discriminators, command state machine, reward equations, reset/get-up logic and optimizers remain the reference implementation. Tracking kernels remain `1.0` and `3.14`. Only upright/rise heights are scaled by the ratio of RoboRigo's standing base height (`0.3617 m`) to G1's (`0.78 m`).

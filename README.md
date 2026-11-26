@@ -24,14 +24,14 @@ RoboRigo 人形机器人速度跟踪、抗扰行走与倒地自起训练仓库�
 
 ## 安装
 
-训练建议环境：Linux x86_64、NVIDIA GPU、Python 3.12，以及支持 CUDA 12.8 或更新版本的驱动；当前参考训练机为 RTX 4090 24 GiB。
+训练建议环境：Linux x86_64、NVIDIA GPU、Python 3.13，以及支持 CUDA 12.8 或更新版本的驱动；当前参考训练机为 RTX 4090 24 GiB，使用 uv 管理独立环境。
 
 ```bash
 git clone https://github.com/zeitvex/roborigo-rl-jax.git
 cd roborigo-rl-jax
-python3 -m venv .venv
+uv venv --python 3.13 .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+uv pip install --python .venv/bin/python -r requirements.txt
 ```
 
 先做 CPU 契约回归：
@@ -40,7 +40,7 @@ python -m pip install -r requirements.txt
 JAX_PLATFORMS=cpu python -m pytest tests -q
 ```
 
-原生 RoboRigo MJCF、22 份 STL 和转换后的 22 段运动数据均已内化到仓库，正常训练不依赖相邻的 `roborigo-description` 目录。
+原生 RoboRigo MJCF 和 22 份 STL 已内化到仓库。**22 段运动数据不随 GitHub 分发**；完整 CPU 测试和训练前，需把本地 `gait`（14 段）与 `recovery`（8 段）放到 `data/roborigo/` 的同名子目录。`data/` 默认被 Git 忽略，浏览器评测器不依赖这些 NPZ。
 
 ## 训练
 
@@ -136,7 +136,7 @@ python tools/convert_roborigo_motions.py \
 roborigo-rl-jax/
 ├── roborigo_rl_jax/   # 环境、仿真、世界模型、Actor、AMP、训练与评测
 ├── assets/roborigo/     # 原生 MJCF 与 22 份 STL
-├── data/roborigo/       # 14 段步态与 8 段恢复运动
+├── data/roborigo/       # 本地提供的 14 段步态与 8 段恢复运动，不上传 GitHub
 ├── tools/               # 资产、运动、渲染、校验与 Web 策略导出
 ├── tests/               # Python 数值和契约测试
 ├── viewer/              # 原生浏览器仿真、电机监测及交互回归
