@@ -73,7 +73,7 @@ class Config:
     floor_dir: str = "data/roborigo/recovery"  # get-up clips: their not-up frames are the floor starts
     reset_floor: float = 0.2  # share of resets that start down, in a not-up frame of a get-up clip
     prob_shove: float = 0.2  # share of the upright resets that get a kick of the root and joint velocities
-    push: int = 1  # the root's world xy velocity overwritten with U[-1, 1] m/s every 5 to 10 s
+    push: int = 1  # all six root velocity components overwritten within PUSH_ROOT every 1 to 3 s
     random_start: int = 1  # initial episode counters uniform in [0, 1000), so that episodes end at different times
     term_tau: float = 0.02  # width (m) of the sigmoid that gives imagined contact terminations their gradient
     # motion priors (amp.py, getup_amp.py)
@@ -88,6 +88,7 @@ class Config:
     amp_getup_dir: str = "data/roborigo/recovery"  # its demos: windows of not-up frames of the fallAndGetUp takes
     amp_getup_full: int = 0  # 1: the get-up style at full scale from the first iteration; 0: it shares amp_delay / amp_ramp
     amp_frames: int = 10  # frames per discriminator window (0.2 s)
+    amp_sampling: str = "command"  # window: legacy uniform; clip: equal mass per file; command: also match current command bins
     amp_wrists: int = 0  # RoboRigo has no wrist joints; both settings retain all 21 joints
     amp_style_scale: float = 5.0  # style = (1 + tanh((d - mean robot score) / scale)) / 2; 0: midpoint / half-gap of the two mean scores
     amp_disc_steps: int = 2  # discriminator steps per iteration (each prior)
@@ -164,7 +165,7 @@ class RoboRigoRL:
         self.amp = c.amp_w > 0
         if self.amp:
             amp.use_wrists(bool(c.amp_wrists))
-            self.demos = amp.Demos(c.amp_dir, self.sim, c.amp_frames)
+            self.demos = amp.Demos(c.amp_dir, self.sim, c.amp_frames, sampling=c.amp_sampling)
             assert c.amp_gate in ("track_shift", "moving", "track", "none"), c.amp_gate
             self.getup = bool(c.amp_getup)
             if self.getup:
@@ -559,7 +560,7 @@ class RoboRigoRL:
             cmd = w["c_obs"][:, -1]
             moving = jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2]) > 0.05
             ok = (w["mask"][:, -1] > 0) & up & moving
-            st, aux = amp.train_step(st, self.demos.sample(k_d, c.amp_batch), feats, ok.astype(jnp.float32), k_g, c.amp_lr)
+            st, aux = amp.train_step(st, self.demos.sample(k_d, c.amp_batch, cmd, ok.astype(jnp.float32)), feats, ok.astype(jnp.float32), k_g, c.amp_lr)
             return st, {**aux, "usable": ok.mean()}
 
         def one_up(st, k):  # the get-up prior: windows in which the robot has not been up, against not-up windows of the get-up clips

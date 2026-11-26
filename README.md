@@ -13,11 +13,11 @@ RoboRigo 人形机器人速度跟踪、抗扰行走与倒地自起训练仓库�
 | 机器人 | RoboRigo，21 个主动关节；22 份原生 STL 同时用于视觉和碰撞 |
 | 物理 | 5 ms 物理步长，4 个子步，50 Hz 控制频率 |
 | 任务 | 平地速度跟踪、随机推力扰动、倒地自起、起身后继续响应速度命令 |
-| 命令范围 | `vx=[-0.5,0.8] m/s`，`vy=[-0.3,0.3] m/s`，`wz=[-0.5,0.5] rad/s` |
+| 命令范围 | `vx=[-1.0,1.0] m/s`，`vy=[-1.0,1.0] m/s`，`wz=[-1.0,1.0] rad/s` |
 | Actor | 72 维单帧观测、4 帧历史，21 维 ODE 动作增量 |
 | 学习器 | 可微世界模型、48 步 imagined BPTT、Critic、真实轨迹 PPO 混合项 |
 | 运动先验 | 步态与起身两个 WGAN-GP discriminator；AMP 特征为 60 维 |
-| 训练数据 | 14 段步态，523.76 s；8 段倒地自起，50.98 s；均为 50 Hz |
+| 训练数据 | 376 段精选步态，2,658.78 s；8 段倒地自起，50.98 s；均为 50 Hz |
 | 浏览器评测 | MuJoCo WASM + Three.js，无 Python 后端；包含键盘、双摇杆、手柄、拖拽和电机遥测 |
 
 训练环境、观测、奖励、终止、命令状态机和世界模型想象过程共享同一套 JAX 函数。真实仿真使用原生 MuJoCo Warp 接触；想象过程中的足底接触与碰撞采用可微近似，具体边界见 [ROBORIGO.md](ROBORIGO.md)。
@@ -40,7 +40,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 JAX_PLATFORMS=cpu python -m pytest tests -q
 ```
 
-原生 RoboRigo MJCF 和 22 份 STL 已内化到仓库。**22 段运动数据不随 GitHub 分发**；完整 CPU 测试和训练前，需把本地 `gait`（14 段）与 `recovery`（8 段）放到 `data/roborigo/` 的同名子目录。`data/` 默认被 Git 忽略，浏览器评测器不依赖这些 NPZ。
+原生 RoboRigo MJCF 和 22 份 STL 已内化到仓库。**384 段运动数据不随 GitHub 分发**；完整 CPU 测试和训练前，需把本地 `gait`（376 段）与 `recovery`（8 段）放到 `data/roborigo/` 的同名子目录。`data/` 默认被 Git 忽略，浏览器评测器不依赖这些 NPZ。
 
 ## 训练
 
@@ -144,7 +144,7 @@ python tools/convert_roborigo_motions.py \
 roborigo-rl-jax/
 ├── roborigo_rl_jax/   # 环境、仿真、世界模型、Actor、AMP、训练与评测
 ├── assets/roborigo/     # 原生 MJCF 与 22 份 STL
-├── data/roborigo/       # 本地提供的 14 段步态与 8 段恢复运动，不上传 GitHub
+├── data/roborigo/       # 本地提供的 376 段步态与 8 段恢复运动，不上传 GitHub
 ├── tools/               # 资产、运动、渲染、校验与 Web 策略导出
 ├── tests/               # Python 数值和契约测试
 ├── viewer/              # 原生浏览器仿真、电机监测及交互回归

@@ -28,10 +28,10 @@ test('policy and physics share the exact joint and actuator contract', () => {
   for (const key of ['defaultQ', 'actionScale', 'kp', 'kd', 'effort', 'frictionStatic', 'frictionDynamic']) {
     assert.deepEqual(policy[key], assets[key], key);
   }
-  assert.deepEqual(assets.commandRanges, { vx: [-0.5, 0.8], vy: [-0.3, 0.3], wz: [-0.5, 0.5] });
+  assert.deepEqual(assets.commandRanges, { vx: [-1.0, 1.0], vy: [-1.0, 1.0], wz: [-1.0, 1.0] });
   assert.equal(assets.physics.timestep, 0.005);
   assert.equal(assets.physics.decimation, 4);
-  assert.equal(assets.starts.walking.length, 14);
+  assert.equal(assets.starts.walking.length, 376);
   assert.equal(assets.starts.fallen.length, 8);
 });
 

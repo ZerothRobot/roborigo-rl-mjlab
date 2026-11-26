@@ -30,13 +30,14 @@ export class ActuatorMonitor {
       effortLimit: this.effort[index], velocityLimit: this.velocityLimit[index],
       torqueUtilization: 0, speedUtilization: 0, demandUtilization: 0,
       torqueOver: false, speedOver: false, demandOver: false,
-      peakTorque: 0, peakTorqueTime: 0, peakDemandTorque: 0, peakDemandTorqueTime: 0,
+      peakTorque: 0, peakTorqueTime: 0, peakTorqueLimit: this.effort[index],
+      peakDemandTorque: 0, peakDemandTorqueTime: 0, peakDemandTorqueLimit: this.effort[index],
       peakSpeed: 0, peakSpeedTime: 0, peakPower: 0, peakPowerTime: 0,
       overTorqueSteps: 0, overSpeedSteps: 0, overDemandSteps: 0,
     }));
   }
 
-  record({ time, qpos, qvel, appliedTorque, demandTorque, target }, jointQpos, jointDof, countStep = true) {
+  record({ time, qpos, qvel, appliedTorque, demandTorque, torqueLimit = null, target }, jointQpos, jointDof, countStep = true) {
     let anyTorque = false;
     let anySpeed = false;
     let anyDemand = false;
@@ -48,6 +49,7 @@ export class ActuatorMonitor {
       const absVelocity = Math.abs(velocity);
       const absTorque = Math.abs(torque);
       const absDemand = Math.abs(demand);
+      joint.effortLimit = torqueLimit ? torqueLimit[i] : this.effort[i];
       joint.position = qpos[jointQpos[i]];
       joint.target = target[i];
       joint.velocity = velocity;
@@ -58,14 +60,14 @@ export class ActuatorMonitor {
       joint.torqueUtilization = absTorque / joint.effortLimit;
       joint.speedUtilization = absVelocity / joint.velocityLimit;
       joint.demandUtilization = absDemand / joint.effortLimit;
-      joint.torqueOver = absTorque > joint.effortLimit + LIMIT_EPSILON;
+      joint.torqueOver = absTorque > this.effort[i] + LIMIT_EPSILON;
       joint.speedOver = absVelocity > joint.velocityLimit + LIMIT_EPSILON;
       joint.demandOver = absDemand > joint.effortLimit + LIMIT_EPSILON;
       anyTorque ||= joint.torqueOver;
       anySpeed ||= joint.speedOver;
       anyDemand ||= joint.demandOver;
-      if (absTorque > joint.peakTorque) { joint.peakTorque = absTorque; joint.peakTorqueTime = time; }
-      if (absDemand > joint.peakDemandTorque) { joint.peakDemandTorque = absDemand; joint.peakDemandTorqueTime = time; }
+      if (absTorque > joint.peakTorque) { joint.peakTorque = absTorque; joint.peakTorqueTime = time; joint.peakTorqueLimit = joint.effortLimit; }
+      if (absDemand > joint.peakDemandTorque) { joint.peakDemandTorque = absDemand; joint.peakDemandTorqueTime = time; joint.peakDemandTorqueLimit = joint.effortLimit; }
       if (absVelocity > joint.peakSpeed) { joint.peakSpeed = absVelocity; joint.peakSpeedTime = time; }
       if (Math.abs(joint.power) > joint.peakPower) { joint.peakPower = Math.abs(joint.power); joint.peakPowerTime = time; }
       if (countStep) {
@@ -95,8 +97,8 @@ export class ActuatorMonitor {
       for (const joint of joints) if (joint[field] > best[field]) best = joint;
       const result = peak(best, field);
       if (limitField) {
-        result.limit = best[limitField];
-        result.utilization = best[field] / best[limitField];
+        result.limit = field === 'peakTorque' || field === 'peakDemandTorque' ? best[`${field}Limit`] : best[limitField];
+        result.utilization = best[field] / result.limit;
       }
       return result;
     };

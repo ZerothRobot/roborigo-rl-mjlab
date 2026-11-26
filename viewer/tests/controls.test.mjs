@@ -5,7 +5,7 @@ import { keyboardAxis, manualCommand } from '../src/controls.js';
 import { pickGamepad, readStick, stickLayout } from '../src/gamepad.js';
 import { computeDragVector, DRAG_IMPULSE_SCALE, DRAG_MAX_LENGTH } from '../src/robot-drag.js';
 
-const ranges = { vx: [-0.5, 0.8], vy: [-0.3, 0.3], wz: [-0.5, 0.5] };
+const ranges = { vx: [-1.0, 1.0], vy: [-1.0, 1.0], wz: [-1.0, 1.0] };
 const neutral = () => ({ left: { x: 0, y: 0 }, right: { x: 0, y: 0 } });
 
 test('keyboard is a held-key full-scale command with reference key mapping', () => {
@@ -18,13 +18,13 @@ test('keyboard is a held-key full-scale command with reference key mapping', () 
   assert.equal(keyboardAxis(new Set(['e']), 2), -1);
 });
 
-test('manual commands retain the locked asymmetric RoboRigo training ranges', () => {
+test('manual commands retain the locked symmetric RoboRigo training ranges', () => {
   const forward = manualCommand({ keys: new Set(['w']), joystick: neutral(), gamepadConnected: false, commandSpeed: [4, 0.3, 0.5], ranges });
   const backward = manualCommand({ keys: new Set(['s']), joystick: neutral(), gamepadConnected: false, commandSpeed: [4, 0.3, 0.5], ranges });
   const left = manualCommand({ keys: new Set(['a']), joystick: neutral(), gamepadConnected: false, commandSpeed: [0.4, 4, 0.5], ranges });
-  assert.equal(forward.vx, 0.8);
-  assert.equal(backward.vx, -0.5);
-  assert.equal(left.vy, 0.3);
+  assert.equal(forward.vx, 1.0);
+  assert.equal(backward.vx, -1.0);
+  assert.equal(left.vy, 1.0);
 });
 
 test('virtual sticks are linear, keyboard overrides them, and release returns to neutral', () => {

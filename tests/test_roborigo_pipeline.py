@@ -28,7 +28,8 @@ def sim():
 
 
 def motion_pair(n=4):
-    with np.load(GAIT / "walk.npz", allow_pickle=False) as d:
+    path = sorted(GAIT.glob("*.npz"))[0]
+    with np.load(path, allow_pickle=False) as d:
         def state(k):
             xyzw = jnp.asarray(d["root_quat"][k])
             return (jnp.asarray(d["root_pos"][k]), quat_to_mat(jnp.stack([xyzw[3], xyzw[0], xyzw[1], xyzw[2]], -1)),
@@ -47,6 +48,12 @@ def tree_norm(tree):
 
 def test_reset_banks_and_amp_windows(sim):
     world = sim.world(jax.random.PRNGKey(0))
+    assert world.rand.shape == (16, 8) and world.act.effort.shape == (16, env.J)
+    assert world.body_mass.shape == (16, sim.m.nbody) and world.body_inertia.shape == (16, sim.m.nbody, 3)
+    assert world.actuator_forcerange.shape == (16, env.J, 2)
+    np.testing.assert_allclose(np.asarray(world.actuator_forcerange[..., 1]), np.asarray(world.act.effort), rtol=1e-6)
+    mass_ratio = np.asarray(world.body_mass[:, sim.torso]) / sim.m.body_mass[sim.torso]
+    assert np.all((mass_ratio >= env.MASS_SCALE[0]) & (mass_ratio <= env.MASS_SCALE[1]))
     qpos, qvel, was_up = sim._fresh(jax.random.PRNGKey(1), world)
     assert qpos.shape == (16, 7 + env.J) and qvel.shape == (16, 6 + env.J)
     assert bool(jnp.isfinite(qpos).all() and jnp.isfinite(qvel).all())
@@ -58,7 +65,7 @@ def test_reset_banks_and_amp_windows(sim):
     assert bool(jnp.isfinite(view.clearance).all())
 
     demos = amp.Demos(str(GAIT), sim, 10)
-    robot = demos.sample(jax.random.PRNGKey(2), 8)
+    robot = demos.sample(jax.random.PRNGKey(2), 8, demos.start_cmd[:8], jnp.ones((8,)))
     assert robot.shape == (8, 10, 60) and bool(jnp.isfinite(robot).all())
     getup = GetupDemos(str(RECOVERY), sim, 10)
     assert getup.n_windows > 0
@@ -91,7 +98,7 @@ def test_native_assets_and_command_envelope(sim):
     for filename, expected in manifest["mesh_sha256"].items():
         assert hashlib.sha256((ROOT / "assets/roborigo/meshes" / filename).read_bytes()).hexdigest() == expected
 
-    np.testing.assert_allclose(env.CMD_RANGE, [[-0.5, 0.8], [-0.3, 0.3], [-0.5, 0.5]])
+    np.testing.assert_allclose(env.CMD_RANGE, [[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]])
     cmd = env.sample_cmd(jax.random.PRNGKey(123), 256)
     assert bool(jnp.all(cmd.vel >= env.CMD_RANGE[:, 0]) and jnp.all(cmd.vel <= env.CMD_RANGE[:, 1]))
 
@@ -117,7 +124,7 @@ def test_world_model_inverse_updates_and_actor_reward_gradient(sim):
     v0 = sim.view_state(S0)
     a0 = jnp.zeros((n, env.J))
     bias = jnp.zeros((n, env.J))
-    xi = jnp.zeros((n, 4))
+    xi = jnp.zeros((n, env.DYNAMICS_CONTEXT_DIM))
     target = env.joint_target(a0, bias)
     x = nets.wm_inputs(S0, S0[0][:, 2], v0.soles, target, xi)
     y = nets.wm_targets(S0, S1, env.DT)

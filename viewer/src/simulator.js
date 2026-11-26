@@ -25,6 +25,7 @@ export class RoboRigoSimulation {
     this.target = new Float32Array(assets.joints.length);
     this.demandTorque = new Float64Array(assets.joints.length);
     this.appliedTorque = new Float64Array(assets.joints.length);
+    this.torqueLimit = new Float64Array(assets.joints.length);
     this.actuatorMonitor = new ActuatorMonitor(assets);
     this.startIndex = null;
     this.startLabel = '';
@@ -101,6 +102,7 @@ export class RoboRigoSimulation {
     this.target.set(this.assets.defaultQ);
     this.demandTorque.fill(0);
     this.appliedTorque.fill(0);
+    this.torqueLimit.set(this.assets.effort);
     this.actuatorMonitor.reset();
     this.time = 0;
     this.steps = 0;
@@ -128,7 +130,11 @@ export class RoboRigoSimulation {
     const effort = this.assets.effort[joint];
     const demand = kp * (this.target[joint] - q) - kd * qd;
     this.demandTorque[joint] = demand;
-    let tau = clamp(demand, -effort, effort);
+    const x1 = this.assets.peakSpeed[joint];
+    const x2 = this.assets.noLoadSpeed[joint];
+    const limit = Math.abs(qd) < x1 ? effort : clamp(-effort / Math.max(x2 - x1, 1e-6) * (Math.abs(qd) - x1) + effort, 0, effort);
+    this.torqueLimit[joint] = limit;
+    let tau = clamp(demand, -limit, limit);
     tau -= this.assets.frictionStatic[joint] * Math.tanh(qd / this.assets.frictionVelocity)
       + this.assets.frictionDynamic[joint] * qd;
     return q + (tau + kd * qd) / kp;
@@ -155,8 +161,8 @@ export class RoboRigoSimulation {
   }
 
   applyPush() {
-    this.data.qvel[0] = 2 * Math.random() - 1;
-    this.data.qvel[1] = 2 * Math.random() - 1;
+    const limits = this.assets.pushRoot;
+    for (let i = 0; i < 6; i++) this.data.qvel[i] = (2 * Math.random() - 1) * limits[i];
   }
 
   recordActuatorState(countStep, time = this.time) {
@@ -165,7 +171,7 @@ export class RoboRigoSimulation {
     }
     this.actuatorMonitor.record({
       time, qpos: this.data.qpos, qvel: this.data.qvel,
-      appliedTorque: this.appliedTorque, demandTorque: this.demandTorque, target: this.target,
+      appliedTorque: this.appliedTorque, demandTorque: this.demandTorque, torqueLimit: this.torqueLimit, target: this.target,
     }, this.jointQpos, this.jointDof, countStep);
   }
 

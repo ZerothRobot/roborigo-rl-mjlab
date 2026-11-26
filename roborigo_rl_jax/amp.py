@@ -16,6 +16,7 @@ import numpy as np
 
 from . import env, nets, optim
 from .rot import mv3, quat_to_mat, tr3, yaw_mat
+from .resets import _centered_mean, _heading_velocity
 
 WRIST = tuple(env.WRIST_IDX)  # empty on RoboRigo; retained only for RoboRigo RL JAX's feature-switch interface
 KEPT = np.arange(env.J)
@@ -42,31 +43,66 @@ def frame(S, key_pos):
     return jnp.concatenate((q[..., KEPT], qd[..., KEPT], mv3(tr3(R), w), -R[..., 2, :], mv3(tr3(yaw_mat(R))[..., None, :, :], key_pos - p[..., None, :]).reshape(*p.shape[:-1], -1)), -1)
 
 
-class Demos:
-    """The frame features of all demo clips, and the start of every window of `frames` frames that stays inside a clip."""
+CMD_BIN_EDGES = np.asarray([-0.5, -0.1, 0.1, 0.5], np.float32)  # negative/high, negative/low, idle, positive/low, positive/high
+CMD_BINS = 5**3
 
-    def __init__(self, directory: str, sim, frames: int):
+
+def command_bins(cmd):
+    """Occupancy bins (...,) for (vx, vy, yaw); the same rule serves reference windows and the current robot batch."""
+    b = jnp.sum(jnp.asarray(cmd)[..., None] > jnp.asarray(CMD_BIN_EDGES), axis=-1)
+    return b[..., 0] * 25 + b[..., 1] * 5 + b[..., 2]
+
+
+class Demos:
+    """Demo windows with uniform, per-clip-balanced, or robot-command-matched sampling."""
+
+    def __init__(self, directory: str, sim, frames: int, sampling: str = "command"):
+        if sampling not in ("window", "clip", "command"):
+            raise ValueError(f"unknown AMP sampling mode {sampling!r}")
         files = sorted(glob.glob(os.path.join(directory, "*.npz")))
         assert files, f"no clips in {directory} (bash tools/download_data.sh)"
-        feats, starts, n = [], [], 0
-        for f in files:
+        feats, starts, start_cmds, start_clips, n = [], [], [], [], 0
+        for clip, f in enumerate(files):
             d = np.load(f)
             assert int(d["fps"]) == 50, f
+            assert len(d["root_pos"]) >= frames, f"{f}: shorter than the {frames}-frame AMP window"
             x, y, z, w = d["root_quat"].T  # (x, y, z, w) -> the rotation matrix
             R = quat_to_mat(jnp.stack([w, x, y, z], -1))
             assert d["dof_pos"].shape[1] == env.J, f
             q, qd = jnp.asarray(d["dof_pos"]), jnp.asarray(d["dof_vel"])
             S = (jnp.asarray(d["root_pos"]), R, None, jnp.asarray(d["root_ang_vel"]), q, qd)
             feats.append(frame(S, sim.key_positions(S[0], R, q)))
-            starts.append(np.arange(n, n + len(x) - frames + 1))
+            count = len(x) - frames + 1
+            starts.append(np.arange(n, n + count))
+            cmd = _centered_mean(_heading_velocity(d["root_quat"], d["root_lin_vel"], d["root_ang_vel"]))
+            start_cmds.append(cmd[:count])
+            start_clips.append(np.full(count, clip, np.int32))
             n += len(x)
         self.frames = jnp.concatenate(feats, 0)
         self.starts = jnp.asarray(np.concatenate(starts), jnp.int32)
+        self.start_cmd = jnp.asarray(np.concatenate(start_cmds), jnp.float32)
         self.window = frames
+        self.sampling = sampling
+        clips = np.concatenate(start_clips)
+        counts = np.bincount(clips, minlength=len(files))
+        # First give every file equal mass, then distribute that mass uniformly over its valid windows.
+        base = 1.0 / (len(files) * counts[clips])
+        self.base_p = jnp.asarray(base / base.sum(), jnp.float32)
+        self.demo_bins = command_bins(self.start_cmd).astype(jnp.int32)
+        self.demo_hist = jnp.bincount(self.demo_bins, weights=self.base_p, length=CMD_BINS)
 
-    def sample(self, key, B):
-        """B windows (B, frames, FRAME_DIM) uniform over the windows of all clips."""
-        i = self.starts[jax.random.randint(key, (B,), 0, len(self.starts))]
+    def sample(self, key, B, cmd=None, weights=None):
+        """B windows (B, frames, FRAME_DIM). In command mode, match the valid robot batch's command-bin histogram."""
+        p = None if self.sampling == "window" else self.base_p
+        if self.sampling == "command" and cmd is not None:
+            if weights is None:
+                weights = jnp.ones((B,), jnp.float32)
+            robot_hist = jnp.bincount(command_bins(cmd).astype(jnp.int32), weights=weights, length=CMD_BINS)
+            target = (robot_hist + 1e-3) / (robot_hist.sum() + 1e-3 * CMD_BINS)
+            ratio = target[self.demo_bins] / jnp.maximum(self.demo_hist[self.demo_bins], 1e-8)
+            p = self.base_p * ratio
+            p = p / p.sum()
+        i = jax.random.choice(key, self.starts, shape=(B,), p=p)
         return self.frames[i[:, None] + jnp.arange(self.window)]
 
 

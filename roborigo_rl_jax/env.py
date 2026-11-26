@@ -41,9 +41,10 @@ def _group(name):
     return "arm"
 
 
-# Authoritative RoboRigo actuator snapshot: armature, peak effort, PD gains, raw-action scale, Coulomb and viscous friction.
-# No measured torque-speed curve exists in that snapshot. The Unitree curve is therefore disabled over the physical velocity range
-# (X1 is far above any finite joint velocity); effort clipping and measured friction remain active in RoboRigo RL JAX's actuator equation.
+# RoboRigo actuator snapshot plus the supplied 10/25 N.m module operating points. All speeds are output-shaft rad/s.
+# The 25 N.m table's 9477 rpm no-load value is interpreted as motor-side and divided by its 36:1 reducer; the 10 N.m
+# table gives 240 rpm. The full curve is not published: hold peak torque through 100 rpm, then decay linearly to zero
+# at no-load speed. Rated torque/speed remain continuous-operation references rather than an additional hard clip.
 _M = {
     "leg": (0.02649, 25.0, 100.0, 3.0, 0.125, 0.51, 0.0432),
     "lateral": (0.0067367, 10.0, 80.0, 2.5, 0.0625, 0.146, 0.0306),
@@ -52,11 +53,26 @@ _M = {
 }
 _P = np.asarray([_M[_group(n)] for n in DOF], np.float64)
 ARMATURE, EFFORT, KP, KD, ACTION_SCALE, FS, FD = (_P[:, i].astype(np.float32) for i in range(7))
-X1 = np.full(J, 1e6, np.float32)
-X2 = np.full(J, 2e6, np.float32)
-Y1 = EFFORT.copy()
-Y2 = EFFORT.copy()
+RATED_EFFORT = np.array([7.0 if _group(n) == "leg" else 3.75 for n in DOF], np.float32)
+RPM = 2 * math.pi / 60
+PEAK_SPEED = np.full(J, 100.0 * RPM, np.float32)
+RATED_SPEED = np.full(J, 120.0 * RPM, np.float32)
+NO_LOAD_SPEED = np.array([(9477.0 / 36.0 if _group(n) == "leg" else 240.0) * RPM for n in DOF], np.float32)
+VELOCITY_LIMIT = np.array([min(12.0 if "ankle" in n else float("inf"), float(RATED_SPEED[i])) for i, n in enumerate(DOF)], np.float32)
+X1, X2 = PEAK_SPEED, NO_LOAD_SPEED
+Y1, Y2 = EFFORT.copy(), EFFORT.copy()
 VA = 0.01  # rad/s at which the static friction is fully active
+
+# Nominal-model randomization, sampled once per environment. These extend AMP_mjlab's friction/CoM/encoder/push terms.
+MASS_SCALE = (0.90, 1.10)
+INERTIA_SCALE = (0.90, 1.10)
+ARMATURE_SCALE = (0.90, 1.10)
+MOTOR_SCALE = (0.90, 1.10)
+STATIC_FRICTION_SCALE = (0.80, 1.20)
+DYNAMIC_FRICTION_SCALE = (0.80, 1.20)
+KP_SCALE = (0.90, 1.10)
+KD_SCALE = (0.90, 1.10)
+DYNAMICS_CONTEXT_DIM = 12  # foot mu, torso CoM xyz, and the eight scales above
 
 _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.30, "left_ankle_pitch": -0.20,
             "left_ankle_roll": 0.025, "right_thigh_pitch": 0.10, "right_thigh_roll": 0.02, "right_knee": -0.30,
@@ -74,27 +90,49 @@ def joint_target(a, bias):
     return DEFAULT_Q + ACTION_SCALE * a - bias
 
 
-def actuator_torque(q, qd, target):
-    """RoboRigo PD torque with the reference effort/friction equation. Y1/Y2 equal the measured effort and X1/X2 disable the unavailable
-    Unitree torque-speed curve over the physical velocity range; friction is Fs tanh(qd / Va) + Fd qd."""
-    tau = KP * (target - q) - KD * qd
-    lim = jnp.minimum(jnp.where(qd * tau > 0, Y1, Y2), EFFORT)
+class ActuatorParams(NamedTuple):
+    """Per-world actuator parameters; every leaf is (..., J) in DOF order."""
+
+    kp: jnp.ndarray
+    kd: jnp.ndarray
+    effort: jnp.ndarray
+    fs: jnp.ndarray
+    fd: jnp.ndarray
+
+
+def _actuator_value(p, name, default):
+    return default if p is None else getattr(p, name)
+
+
+def torque_limit(qd, p=None):
+    """Symmetric speed-dependent peak torque, independent of the requested torque's sign."""
+    lim = _actuator_value(p, "effort", EFFORT)
     slope = jnp.clip(-lim / jnp.maximum(X2 - X1, 1e-6) * (jnp.abs(qd) - X1) + lim, 0.0, None)
-    lim = jnp.where(jnp.abs(qd) < X1, lim, slope)
+    return jnp.where(jnp.abs(qd) < X1, lim, slope)
+
+
+def actuator_torque(q, qd, target, p=None):
+    """PD request, speed-dependent peak clipping, then Coulomb/viscous output-shaft friction."""
+    kp = _actuator_value(p, "kp", KP)
+    kd = _actuator_value(p, "kd", KD)
+    fs = _actuator_value(p, "fs", FS)
+    fd = _actuator_value(p, "fd", FD)
+    tau = kp * (target - q) - kd * qd
+    lim = torque_limit(qd, p)
     tau = jnp.clip(tau, -lim, lim)
-    return tau - (FS * jnp.tanh(qd / VA) + FD * qd)
+    return tau - (fs * jnp.tanh(qd / VA) + fd * qd)
 
 
-def actuator_ctrl(q, qd, target):
-    """The control of MuJoCo's position actuator (gain kp, bias -kp q - kd qd) that yields `actuator_torque`: q + (tau + kd qd) / kp.
-    The actuator's force range (+- effort) clamps the result, and the implicitfast integrator treats its -kd qd term implicitly."""
-    return q + (actuator_torque(q, qd, target) + KD * qd) / KP
+def actuator_ctrl(q, qd, target, p=None):
+    """Position-actuator control yielding `actuator_torque` under MuJoCo's affine gain/bias."""
+    kp = _actuator_value(p, "kp", KP)
+    kd = _actuator_value(p, "kd", KD)
+    return q + (actuator_torque(q, qd, target, p) + kd * qd) / kp
 
 
 # ------------------------------------------------------------------ commands (RoboRigo RL JAX's UniformVelocityCommand state machine)
-# RoboRigo's AMP clips contain walking at about 0.38 m/s (95th percentile), running at about 0.72 m/s and lateral motion at about
-# 0.27 m/s. Keep the reference sampler but replace G1's range with the requested conservative RoboRigo baseline envelope.
-CMD_RANGE = np.asarray([[-0.5, 0.8], [-0.3, 0.3], [-0.5, 0.5]], np.float32)  # vx, vy, wz
+# The replacement motion bank must cover these commands; wider commands without matching demonstrations do not create coverage.
+CMD_RANGE = np.asarray([[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]], np.float32)  # vx/vy (m/s), yaw rate (rad/s)
 HEADING_RANGE = (-math.pi / 2, math.pi / 2)  # world heading targets
 REL_STANDING, REL_HEADING = 0.05, 0.25
 HEADING_K = 0.5  # heading control stiffness
@@ -192,29 +230,33 @@ def soft_up(height, R):
 
 
 # ------------------------------------------------------------------ pushes and shoves
-PUSH_INTERVAL = (5.0, 10.0)  # s between pushes, per env; a push overwrites the root's world (vx, vy) with U[-1, 1] each
-PUSH_VEL = 1.0
-SHOVE_ROOT = (1.0, 1.0, 0.0, 1.0, 1.0, 1.5)  # a shove adds U[-1, 1] times these to the root's (vx, vy, vz, wx, wy, wz) ...
+PUSH_INTERVAL = (1.0, 3.0)  # AMP_mjlab: seconds between pushes, independently per environment
+PUSH_ROOT = (1.0, 0.5, 0.4, 0.52, 0.52, 0.78)  # overwrite free-joint vx/vy/vz and wx/wy/wz with U[-limit, limit]
+SHOVE_ROOT = (1.0, 1.0, 0.0, 1.0, 1.0, 1.5)  # a shove adds U[-1, 1] times these to the root velocity
 SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 
 
 # ------------------------------------------------------------------ rewards (every weight times dt)
 WEIGHTS = {
-    "track_lin": 1.0,  # exp(-|v_base (yaw frame) - (cmd_xy, 0)|^2 / 1^2), off while down
-    "track_ang": 1.0,  # exp(-((w_base,z - cmd_wz)^2 + |w_base,body xy|^2) / 3.14^2), off while down
+    "track_lin": 1.5,  # narrow velocity kernel; locomotion only
+    "track_ang": 1.0,  # narrow yaw-rate kernel plus body roll/pitch-rate rejection
     "rise": -1.0,  # 2 (1 - clip(z / RISE_HEIGHT)) + 2 clip(1 - R_zz), only while down
     "body_ang_vel_xy": 0.5,  # exp(-|w_base,body xy|^2 / 3.14^2), off while down
     "termination": -200.0,
     "joint_acc": -2.5e-7,
+    "joint_speed": -0.05,  # squared excess beyond rated output speed (12 rad/s for ankles)
     "joint_limits": -10.0,
     "action_rate": -0.01,
-    "foot_slip": -0.25,
+    "foot_clearance": -0.25,  # normalized shortfall below 4 cm during commanded swing, only while up
+    "foot_flight": -0.10,  # both feet airborne during commanded locomotion, only while up
+    "foot_slip": -1.0,
     "self_collision": -0.1,
 }
 WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)  # empty: RoboRigo has no wrist joints
 TERMS = tuple(WEIGHTS)
-TRACK_LIN_STD = 1.0  # std (m/s) of the linear tracking kernel
-TRACK_ANG_STD = 3.14  # std (rad/s) of the yaw-rate part of the angular tracking kernel
+TRACK_LIN_STD = 0.25  # std (m/s) of the linear tracking kernel
+TRACK_ANG_STD = 0.5  # std (rad/s) of the yaw-rate part of the angular tracking kernel
+FOOT_CLEARANCE = 0.04  # m, one-sided swing target; higher clearance is not penalized
 RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as RoboRigo RL JAX, about 0.347 m
 
 
@@ -225,6 +267,7 @@ class Kin(NamedTuple):
     torso_v: jax.Array  # (N, 3) world linear velocity of the torso_link origin
     torso_w: jax.Array  # (N, 3) world angular velocity
     foot_v: jax.Array  # (N, 2, 3) world velocities of the left_foot / right_foot sites
+    foot_h: jax.Array  # (N, 2) lowest collision-sole point above the floor for each foot
 
 
 def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, contact, collisions, q_soft):
@@ -246,10 +289,16 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     acc = (qd1 - S0[5]) / DT
     lim = jnp.sum(jnp.clip(q_soft[:, 0] - q1, 0.0, None) + jnp.clip(q1 - q_soft[:, 1], 0.0, None), -1)
     active = (jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2]) > 0.1).astype(jnp.float32)
-    slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * contact, -1) * active
+    moving_up = active * is_up(S1[0][:, 2], R1).astype(jnp.float32) * (1 - rec)
+    slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * contact, -1) * moving_up
+    shortfall = jnp.clip((FOOT_CLEARANCE - kin.foot_h) / FOOT_CLEARANCE, 0.0, 1.0)
+    clearance = jnp.sum(shortfall * (1 - contact), -1) * moving_up
+    flight = jnp.prod(1 - contact, axis=-1) * moving_up
+    over_speed = jnp.clip((jnp.abs(qd1) - VELOCITY_LIMIT) / VELOCITY_LIMIT, 0.0, 4.0)
     return {"track_lin": (1 - rec) * lin, "track_ang": (1 - rec) * ang, "rise": rec * (2.0 * low + 2.0 * tilt), "body_ang_vel_xy": (1 - rec) * root_rot,
-            "termination": terminated, "joint_acc": jnp.sum(jnp.square(acc), -1), "joint_limits": lim,
-            "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_slip": slip, "self_collision": collisions}  # fmt: skip
+            "termination": terminated, "joint_acc": jnp.sum(jnp.square(acc), -1), "joint_speed": (1 - rec) * jnp.sum(jnp.square(over_speed), -1),
+            "joint_limits": lim, "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_clearance": clearance, "foot_flight": flight,
+            "foot_slip": slip, "self_collision": collisions}  # fmt: skip
 
 
 def weighted(terms):

@@ -49,6 +49,16 @@ def test_actuator_matches_mujoco():
         np.testing.assert_allclose(d.actuator_force, tau, atol=1e-3)
 
 
+def test_actuator_speed_torque_envelope():
+    np.testing.assert_allclose(env.torque_limit(jnp.zeros(env.J)), env.EFFORT, rtol=1e-6)
+    np.testing.assert_allclose(env.torque_limit(jnp.asarray(env.X1)), env.EFFORT, rtol=1e-6)
+    np.testing.assert_allclose(env.torque_limit(jnp.asarray((env.X1 + env.X2) / 2)), env.EFFORT / 2, rtol=1e-5)
+    np.testing.assert_allclose(env.torque_limit(jnp.asarray(env.X2)), np.zeros(env.J), atol=1e-6)
+    np.testing.assert_allclose(env.torque_limit(jnp.asarray(-env.X2)), np.zeros(env.J), atol=1e-6)
+    np.testing.assert_allclose(env.PEAK_SPEED, 100 * 2 * np.pi / 60, rtol=1e-6)
+    np.testing.assert_allclose(env.RATED_SPEED, 120 * 2 * np.pi / 60, rtol=1e-6)
+
+
 def test_velocity_kinematics_matches_mujoco():
     m = build_scene()
     names = ["robot_torso_link", "robot_left_ankle_roll_link", "robot_right_elbow_pitch_link"]
@@ -93,7 +103,7 @@ def test_rewards_and_amp_frame_shapes():
     cmd = env.command(env.sample_cmd(k, N), S[1])
     frame = env.obs_frame(S, jnp.zeros((N, env.J)), cmd, k)
     assert frame.shape == (N, env.FRAME_DIM)
-    kin = env.Kin(S[1], S[2], S[3], jnp.zeros((N, 2, 3)))
+    kin = env.Kin(S[1], S[2], S[3], jnp.zeros((N, 2, 3)), jnp.zeros((N, 2)))
     terms = env.reward_terms(S, S, kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), cmd, jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)),
                              jnp.zeros(N), jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3))  # fmt: skip
     assert set(terms) == set(env.TERMS)

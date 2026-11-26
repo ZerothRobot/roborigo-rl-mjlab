@@ -4,7 +4,7 @@ import { ActuatorMonitor } from '../src/actuator-monitor.js';
 
 const assets = JSON.parse(await readFile(new URL('../public/robot/assets.json', import.meta.url), 'utf8'));
 assert.equal(assets.velocityLimit.length, 21);
-assets.joints.forEach((name, index) => assert.equal(assets.velocityLimit[index], name.includes('ankle') ? 12 : 24, name));
+assets.joints.forEach((name, index) => assert.equal(assets.velocityLimit[index], name.includes('ankle') ? 12 : assets.ratedSpeed[index], name));
 
 const monitor = new ActuatorMonitor({ joints: ['a', 'b'], effort: [10, 25], velocityLimit: [12, 24], physics: { timestep: 0.005, controlDt: 0.02 } });
 const base = { qpos: [0, 0, 0.1, 0.2], qvel: [0, 0, 0, 0], appliedTorque: [0, 0], demandTorque: [0, 0], target: [0.1, 0.2] };
