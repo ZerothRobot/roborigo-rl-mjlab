@@ -31,14 +31,14 @@ JAX_PLATFORMS=cpu python -m pytest tests -q
 python tools/check_heads.py --n 1024 --steps 100
 ```
 
-Local validation of this port: 10 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover native mesh hashes and visual/collision counts, the requested command envelope, actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, exclusion of the persistent source knee/foot overlaps across both motion banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update.
+Local and remote Linux validation: 10 passed. The untouched upstream checkout separately passed its 5 tests. The tests cover native mesh hashes and visual/collision counts, the requested command envelope, actuator equality with MuJoCo, velocity kinematics, default ground clearance, reset banks, exclusion of the persistent source knee/foot overlaps across both motion banks, both AMP window types, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update. On the RTX 4090, the native `check_heads --n 1024 --steps 100` run completed with 99.79% real/imagined termination agreement and zero maximum difference for tracking and joint-limit terms.
 
 ## Train
 
 ```bash
 python -m pip install -r requirements.txt
-# Initial RTX 4090 24 GiB configuration (run GPU checks before the long run):
-python -m instantamp.train --log_dir runs/roborigo-4090-e2560-native --minutes 30 --num_envs 2560 --imag_remat full
+# RTX 4090 24 GiB, native assets and requested command envelope:
+python -m instantamp.train --log_dir runs/roborigo-4090-e2560-native-2h --minutes 120 --num_envs 2560 --imag_remat full
 ```
 
 The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. Full imagination rematerialization and 2560 environments are the initial native-mesh configuration; the earlier reduced-mesh run fitted at this setting, while 4096, 3584 and 3072 environments exhausted GPU memory during startup. The unmodified upstream defaults (`4096`, `imag_remat=none`) remain available for GPUs with more memory. Checkpoints are written under the run's `ckpt` directory every two minutes.
