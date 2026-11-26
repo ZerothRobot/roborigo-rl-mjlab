@@ -8,3 +8,6 @@ data/
 assets/meshes/
 MUJOCO_LOG.TXT
 .DS_Store
+viewer/node_modules/
+viewer/dist/
+viewer/.tmp/
