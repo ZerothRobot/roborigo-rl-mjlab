@@ -1,4 +1,4 @@
-# The reference training stack (Python 3.13, Linux x86_64, RTX 4090, NVIDIA driver with CUDA 12.8+ support).
+# The reference training stack (Python 3.12, Linux x86_64, RTX 4090, NVIDIA driver with CUDA 12.8+ support).
 jax==0.7.2
 jaxlib==0.7.2
 jax-cuda12-plugin==0.7.2

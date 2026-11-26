@@ -24,12 +24,12 @@ RoboRigo 人形机器人速度跟踪、抗扰行走与倒地自起训练仓库�
 
 ## 安装
 
-训练建议环境：Linux x86_64、NVIDIA GPU、Python 3.13，以及支持 CUDA 12.8 或更新版本的驱动；当前参考训练机为 RTX 4090 24 GiB，使用 uv 管理独立环境。
+训练建议环境：Linux x86_64、NVIDIA GPU、Python 3.12，以及支持 CUDA 12.8 或更新版本的驱动；当前参考训练机为 RTX 4090 24 GiB，使用 uv 管理独立环境。
 
 ```bash
 git clone https://github.com/zeitvex/roborigo-rl-jax.git
 cd roborigo-rl-jax
-uv venv --python 3.13 .venv
+uv venv --python 3.12 .venv
 source .venv/bin/activate
 uv pip install --python .venv/bin/python -r requirements.txt
 ```
