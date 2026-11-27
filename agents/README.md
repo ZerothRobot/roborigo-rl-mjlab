@@ -53,6 +53,31 @@ uv run --no-sync python scripts/play.py Unitree-Go2-SuperMimic-Rough \
 
 TorchScript与ONNX均接收`obs_history[B,450]`、`heightmap[B,162]`和`exteroceptive_mask[B,1]`，输出未缩放动作`actions[B,12]`；关节目标为`default_joint_positions+actions*action_scales`。导出为FP32，并保存原训练精度、历史布局、地图及控制坐标等元数据，格式为`supermimic_proof_teacher_policy_v1`。播放和评估使用同一套输入构造。
 
+## RoboRigo 人形双足任务
+
+`src/tasks/locomotion/roborigo_supermimic/` 在 Go2 同一套 PROOF 高程图教师与 SuperMimic 训练协议上，
+接入 `src/assets/robots/roborigo/` 的 2026-11-07 资产（21 铰链关节、22 刚体、9.5475 kg、站高约 0.37 m）。
+任务标识为 `RoboRigo-SuperMimic-Flat` 与 `RoboRigo-SuperMimic-Rough`，检查点格式为
+`supermimic_roborigo_biped_v1`，与 Go2 的 v2 检查点互不兼容。
+
+| 对象 | 规格 |
+| --- | --- |
+| 动作 | 21 维关节位置增量；大腿 pitch/roll/knee 0.125，髋 yaw/腰 0.0625，踝 0.25，臂 0.0833 |
+| PD 与力矩 | 腿 100/3（25 Nm）、髋 yaw 与腰 80/2.5（10 Nm）、踝 40/1.5（10 Nm）、臂 30/1.2（10 Nm） |
+| 本体观测 | 3+3+3+21+21+21 = 72 维，历史 10 帧（`obs_history` 720 维） |
+| 高程 | 162 点，9×18、1.7 m×0.8 m、0.1 m 间隔、前移 0.6 m，与 Go2 相同 |
+| 特权 / critic | 323 维 = 5J＋2F＋162 高程＋40 维任务记忆 |
+| 世界模型 | 输入 382 维、输出 133 维；上下文 36 维；任务记忆 60 维 |
+| 地形 | 十二类地形保持，箱块 0.01–0.05 m、台阶 0.02–0.08 m、斜坡 0–0.22 |
+| 自碰撞 | 保留全部碰撞几何，仅排除每条腿／臂中隔一个关节的 12 对相邻连杆（CAD 网格在关节处嵌套） |
+
+正运动学由 MJCF 树解析生成（`mdp/reference_kinematics.py`），零姿态与随机姿态对拍 MuJoCo `site_xpos` 误差 < 1e-7 m。
+
+训练与评估结果（本项目已验证，单卡 RTX 4090、4096 环境、20000 轮、约 78 分钟）：
+训练末轮线速度误差 0.107 m/s、偏航误差 0.354 rad/s、地形等级 2.79/5、平均回合 1000/1000 步；
+固定命令评估（32 环境 × 20 s）前进 0.386/0.4 m/s、后退 −0.383/−0.4、横移 0.299/0.3、偏航 0.477/0.5 rad/s，
+四组命令 0% 回合失败、0 次跌倒，线速度 RMSE 0.059 m/s。不表述为论文性能复现。
+
 ## 来源与许可
 
 算法与加速来源见 [SuperMimic来源说明](supermimic/NOTICE.md)，任务、观测和奖励的对应关系见 [Go2任务来源说明](../src/tasks/locomotion/go2_supermimic/NOTICE.md)。短时接口检查不代表策略收敛、论文性能或真机部署已验证。

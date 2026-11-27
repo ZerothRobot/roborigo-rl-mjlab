@@ -30,9 +30,12 @@ def main() -> None:
     parser.add_argument("--iteration", type=int)
     args = parser.parse_args()
 
-    from src.tasks.locomotion.go2_supermimic.rl.checkpoints import export_checkpoint
+    import torch
 
-    paths = export_checkpoint(args.checkpoint, args.directory, iteration=args.iteration)
+    from src.tasks.locomotion.registry import export_checkpoint_for_model
+
+    model_id = torch.load(args.checkpoint, map_location="cpu", weights_only=False)["spec"]["model_id"]
+    paths = export_checkpoint_for_model(model_id, args.checkpoint, args.directory, iteration=args.iteration)
     for kind, path in paths.items():
         print(f"[INFO] Exported {kind}: {path}", flush=True)
 

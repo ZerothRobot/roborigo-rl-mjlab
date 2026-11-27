@@ -51,8 +51,9 @@ class PlayConfig:
 
 def _print_help(stream) -> None:
     """显示项目当前支持的播放任务。"""
-    from src.tasks.locomotion.go2_supermimic.config.train_cfg import TASK_MODES
+    from src.tasks.locomotion.registry import task_modes
 
+    TASK_MODES = task_modes()
     print(f"usage: {sys.argv[0]} TASK [OPTIONS]", file=stream)
     print(f"Run '{sys.argv[0]} TASK --help' for playback options.", file=stream)
     print("Available tasks:", file=stream)
@@ -90,8 +91,9 @@ def run_play(task_id: str, cfg: PlayConfig) -> None:
     configure_torch_backends()
     device = cfg.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
 
-    from src.tasks.locomotion.go2_supermimic.rl.playback import make_playback_env
+    from src.tasks.locomotion.registry import module_for
 
+    make_playback_env = module_for(task_id, "rl.playback").make_playback_env
     env, policy = make_playback_env(
         task_id, checkpoint_file=checkpoint, agent=cfg.agent, num_envs=cfg.num_envs, device=device,
         video=cfg.video, video_length=cfg.video_length, video_height=cfg.video_height,
@@ -107,8 +109,9 @@ def run_play(task_id: str, cfg: PlayConfig) -> None:
 
 def main() -> None:
     """解析当前唯一支持的 SuperMimic 播放协议。"""
-    from src.tasks.locomotion.go2_supermimic.config.train_cfg import TASK_MODES
+    from src.tasks.locomotion.registry import task_modes
 
+    TASK_MODES = task_modes()
     if len(sys.argv) == 1 or sys.argv[1] in {"-h", "--help"}:
         _print_help(sys.stdout)
         return

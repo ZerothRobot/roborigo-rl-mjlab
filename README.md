@@ -1,12 +1,16 @@
 # 🐾 Quadruped Lab
 
-基于 **MjLab** 的四足机器人运动控制项目，面向 **Unitree Go2**，支持平地与粗糙地形的速度跟踪、策略训练、可视化播放和策略导出。
+基于 **MjLab** 的足式机器人运动控制项目，面向 **Unitree Go2** 与 **RoboRigo 人形双足**，支持平地与粗糙地形的速度跟踪、策略训练、可视化播放和策略导出。
 
 提供 PROOF 高程图教师的普通地形训练任务，采用官方 `proof-loco@ae910b8` 教师网络与奖励，使用 SuperMimic 可微世界模型训练。
 
-| 算法 | 平地任务 | 粗糙地形任务 |
-| --- | --- | --- |
-| SuperMimic | `Unitree-Go2-SuperMimic-Flat` | `Unitree-Go2-SuperMimic-Rough` |
+| 算法 | 机器人 | 平地任务 | 粗糙地形任务 |
+| --- | --- | --- | --- |
+| SuperMimic | Unitree Go2 | `Unitree-Go2-SuperMimic-Flat` | `Unitree-Go2-SuperMimic-Rough` |
+| SuperMimic | RoboRigo（人形双足） | `RoboRigo-SuperMimic-Flat` | `RoboRigo-SuperMimic-Rough` |
+
+人形双足任务移植 `roborigo-description` 的 2026-11-07 资产（21 关节、9.5475 kg、25/10 Nm 电机），
+沿用 162 点高程教师与 PROOF 普通地形奖励，并按 0.37 m 站高下调台阶、箱块与斜坡难度。
 
 ## 🚀 快速开始
 
@@ -23,16 +27,20 @@ uv run --no-sync python -B tools/check_install.py --device cuda
 ## 🧠 训练
 
 ```bash
-# PROOF 教师：普通粗糙地形预训练
+# PROOF 教师：普通粗糙地形预训练（Go2）
 uv run --no-sync python scripts/train.py Unitree-Go2-SuperMimic-Rough \
   --device cuda:0 --num-envs 4096 --max-iterations 10000
+
+# 人形双足：RoboRigo 粗糙地形
+uv run --no-sync python scripts/train.py RoboRigo-SuperMimic-Rough \
+  --device cuda:0 --num-envs 4096 --max-iterations 20000
 ```
 
 平地使用表中对应的 `Flat` 任务。当前 `Rough` 包含原有地形及正反金字塔斜坡，保持在普通地形阶段。环境数与训练轮数按资源和实验目标调整；至少使用 2 个并行环境，网络、续训与导出接口见 [算法与任务说明](agents/README.md)。
 
 默认产物目录：
 
-- **SuperMimic**：`logs/supermimic/go2_supermimic/<运行标识>/`
+- **SuperMimic**：Go2 为 `logs/supermimic/go2_supermimic/<运行标识>/`，RoboRigo 为 `logs/supermimic/roborigo_supermimic/<运行标识>/`
 
 ## 🎮 策略播放
 
