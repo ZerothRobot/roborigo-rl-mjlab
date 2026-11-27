@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -123,8 +123,16 @@ class UniformVelocityCommand(CommandTerm):
     name: str,
     server: "viser.ViserServer",
     get_env_idx: Callable[[], int],
+    on_change: Callable[[], None] | None = None,
+    request_action: Callable[[str, Any], None] | None = None,
   ) -> None:
-    """Create velocity joystick sliders in the Viser viewer."""
+    """Create velocity joystick sliders in the Viser viewer.
+
+    ``on_change``/``request_action`` 为 base class 的 GUI 契约参数，本命令不请求
+    额外动作，与上游 velocity 命令一致地忽略。
+    """
+    del on_change, request_action
+
     from viser import Icon
 
     ranges = self.cfg.ranges

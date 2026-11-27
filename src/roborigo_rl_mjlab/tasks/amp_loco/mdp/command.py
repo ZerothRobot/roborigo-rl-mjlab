@@ -9,8 +9,9 @@ label-conditioned AMP discriminator.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -154,8 +155,21 @@ class UniformVelocityCommand(CommandTerm):
     del env_ids
     self.vel_command_b[self.is_standing_env] = 0.0
 
-  def create_gui(self, name, server, get_env_idx):
-    """Create velocity joystick sliders in the Viser viewer."""
+  def create_gui(
+    self,
+    name: str,
+    server: "viser.ViserServer",
+    get_env_idx: Callable[[], int],
+    on_change: Callable[[], None] | None = None,
+    request_action: Callable[[str, Any], None] | None = None,
+  ) -> None:
+    """Create velocity joystick sliders in the Viser viewer.
+
+    ``on_change``/``request_action`` 为 base class 的 GUI 契约参数，本命令不请求
+    额外动作，与上游 velocity 命令一致地忽略。
+    """
+    del on_change, request_action
+
     from viser import Icon
 
     ranges = self.cfg.ranges
