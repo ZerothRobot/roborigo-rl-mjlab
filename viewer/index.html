@@ -71,7 +71,7 @@
       <aside class="control-panel">
         <section class="panel-section policy-section">
           <div class="section-heading"><h2>当前策略</h2><span class="tag">AVG</span></div>
-          <label class="policy-picker"><span>Checkpoint</span><select id="policy-select" disabled><option value="latest">12550 · 最新</option><option value="8550">8550 · 对照</option></select></label>
+          <label class="policy-picker"><span>Checkpoint</span><select id="policy-select" disabled><option value="latest">91200 · 最新</option><option value="8550">8550 · 对照</option></select></label>
           <div class="policy-name" id="policy-name">正在读取 checkpoint…</div>
           <div class="policy-meta">
             <span id="policy-iteration">—</span><i></i><span>288 维观测</span><i></i><span>200 Hz</span>
@@ -90,13 +90,13 @@
           </div>
           <div class="slider-field">
             <div><label for="command-speed-vy">vy 限幅</label><output id="command-speed-vy-value">0.30 m/s</output></div>
-            <input id="command-speed-vy" type="range" min="0" max="0.3" step="0.01" value="0.3" />
-            <div class="range-labels"><span>0</span><span>0.30 m/s</span></div>
+            <input id="command-speed-vy" type="range" min="0" max="0.6" step="0.01" value="0.3" />
+            <div class="range-labels"><span>0</span><span>0.60 m/s</span></div>
           </div>
           <div class="slider-field">
             <div><label for="command-speed-wz">ω 限幅</label><output id="command-speed-wz-value">0.50 rad/s</output></div>
-            <input id="command-speed-wz" type="range" min="0" max="0.5" step="0.01" value="0.5" />
-            <div class="range-labels"><span>0</span><span>0.50 rad/s</span></div>
+            <input id="command-speed-wz" type="range" min="0" max="0.8" step="0.01" value="0.5" />
+            <div class="range-labels"><span>0</span><span>0.80 rad/s</span></div>
           </div>
           <p class="speed-note">键盘满幅、摇杆线性；键盘 &gt; 手柄 &gt; 虚拟摇杆。最终指令仍截断到训练范围。</p>
         </section>
@@ -138,12 +138,14 @@
 
         <section class="panel-section telemetry-section">
           <div class="section-heading"><h2>实时追踪</h2><span id="tracking-state" class="tag neutral">等待</span></div>
-          <div class="error-readout">
-            <div><span>线速度误差</span><strong id="velocity-error">—</strong><small>m/s</small></div>
-            <div><span>偏航误差</span><strong id="yaw-error">—</strong><small>rad/s</small></div>
+          <div class="tracking-table" role="table" aria-label="vx、vy、yaw 三通道速度追踪">
+            <div class="tracking-row tracking-head" role="row"><span>通道</span><span>目标</span><span>实际</span><span>绝对误差</span></div>
+            <div class="tracking-row" role="row"><span class="tracking-axis">vx <small>m/s</small></span><strong id="target-vx">—</strong><strong id="actual-vx">—</strong><strong id="vx-error">—</strong></div>
+            <div class="tracking-row" role="row"><span class="tracking-axis">vy <small>m/s</small></span><strong id="target-vy">—</strong><strong id="actual-vy">—</strong><strong id="vy-error">—</strong></div>
+            <div class="tracking-row" role="row"><span class="tracking-axis">yaw <small>rad/s</small></span><strong id="target-wz">—</strong><strong id="actual-wz">—</strong><strong id="yaw-error">—</strong></div>
           </div>
-          <canvas id="telemetry-chart" width="640" height="220"></canvas>
-          <div class="chart-legend"><span class="actual">实际速度</span><span class="target">目标速度</span><span>最近 10 秒</span></div>
+          <canvas id="telemetry-chart" width="640" height="360"></canvas>
+          <div class="chart-legend"><span class="actual">实际 · 实线</span><span class="target">目标 · 虚线</span><span>最近 10 秒</span></div>
         </section>
       </aside>
     </main>

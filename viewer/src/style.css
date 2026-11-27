@@ -148,17 +148,20 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 13px; heigh
 .toggle-row > i::after { content: ""; position: absolute; width: 11px; height: 11px; left: 3px; top: 3px; border-radius: 50%; background: #82939c; transition: .2s; }
 .toggle-row input:checked + i { background: #28584d; }
 .toggle-row input:checked + i::after { left: 16px; background: var(--accent); }
-.error-readout { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.error-readout > div { padding: 10px; border: 1px solid #23313a; border-radius: 6px; background: #0b131a; }
-.error-readout span { display: block; color: var(--muted); font-size: 9px; }
-.error-readout strong { display: inline-block; margin-top: 7px; font: 500 15px var(--mono); }
-.error-readout small { color: var(--muted); font-size: 8px; margin-left: 4px; }
-#telemetry-chart { display: block; width: 100%; height: 110px; margin-top: 12px; }
+.tracking-table { overflow: hidden; border: 1px solid #23313a; border-radius: 6px; background: #0b131a; }
+.tracking-row { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1.15fr; align-items: center; gap: 6px; padding: 8px 10px; }
+.tracking-row + .tracking-row { border-top: 1px solid #1d2b34; }
+.tracking-row > *:not(:first-child) { text-align: right; }
+.tracking-head { color: var(--muted); font-size: 9px; }
+.tracking-axis { color: var(--muted); font: 500 10px var(--mono); }
+.tracking-axis small { margin-left: 3px; color: #60737e; font: 8px var(--sans); }
+.tracking-row strong { font: 500 12px var(--mono); }
+#telemetry-chart { display: block; width: 100%; height: 180px; margin-top: 12px; }
 .chart-legend { display: flex; gap: 12px; color: #60737e; font-size: 8px; }
 .chart-legend span:last-child { margin-left: auto; }
 .chart-legend span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 5px; vertical-align: middle; }
 .chart-legend .actual::before { background: var(--accent); }
-.chart-legend .target::before { background: #6b98c6; }
+.chart-legend .target::before { height: 0; border-top: 2px dashed #6b98c6; background: none; }
 
 .tag.danger { color: #ff9b91; background: #3a201f; border: 1px solid #62332f; }
 .motor-summary, .motor-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

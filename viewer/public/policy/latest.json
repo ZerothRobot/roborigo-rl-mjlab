@@ -1,11 +1,11 @@
 {
   "format": "roborigo-rl-jax-browser-mlp-v1",
   "name": "latest",
-  "label": "RoboRigo \u00b7 iteration 12550 \u00b7 avg",
-  "sourceCheckpoint": "roborigo-0030.npz",
-  "iteration": 12550,
-  "trainSeconds": 4190.1130521297455,
-  "envSteps": 51535872.0,
+  "label": "RoboRigo \u00b7 iteration 91200 \u00b7 avg",
+  "sourceCheckpoint": "0259.npz",
+  "iteration": 91200,
+  "trainSeconds": 31335.26317358017,
+  "envSteps": 747372544.0,
   "weights": "latest.bin",
   "byteLength": 1266004,
   "policy": "avg",
@@ -312,7 +312,7 @@
     }
   },
   "validation": {
-    "jaxRawMaxAbs": 4.76837158203125e-07,
-    "jaxOdeMaxAbs": 4.76837158203125e-07
+    "jaxRawMaxAbs": 6.258487701416016e-07,
+    "jaxOdeMaxAbs": 5.960464477539062e-07
   }
 }

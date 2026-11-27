@@ -116,7 +116,13 @@ function updateHud(now) {
   $('realtime-rate').textContent = realtimeRate.toFixed(2);
   $('contact-count').textContent = sample.contacts;
   $('sim-time').textContent = sample.time.toFixed(1);
-  $('velocity-error').textContent = sample.velocityError.toFixed(3);
+  for (const axis of ['vx', 'vy', 'wz']) {
+    const suffix = axis[0].toUpperCase() + axis.slice(1);
+    $(`target-${axis}`).textContent = sample[`target${suffix}`].toFixed(3);
+    $(`actual-${axis}`).textContent = sample[axis].toFixed(3);
+  }
+  $('vx-error').textContent = sample.vxError.toFixed(3);
+  $('vy-error').textContent = sample.vyError.toFixed(3);
   $('yaw-error').textContent = sample.yawError.toFixed(3);
   chart.push(sample);
   controls?.updateUI();
@@ -125,12 +131,13 @@ function updateHud(now) {
   if (mode === 'getup') {
     tracking.textContent = sample.upright ? '已起身' : '恢复中';
     tracking.className = `tag ${sample.upright ? 'good' : 'warn'}`;
-  } else if (sample.targetSpeed < 0.02 && Math.abs(command.wz) < 0.02) {
+  } else if (Math.hypot(sample.targetVx, sample.targetVy) < 0.02 && Math.abs(sample.targetWz) < 0.02) {
     tracking.textContent = sample.upright ? '站立' : '低姿态';
     tracking.className = `tag ${sample.upright ? 'good' : 'warn'}`;
   } else {
-    tracking.textContent = sample.velocityError < 0.2 ? '追踪良好' : '误差偏大';
-    tracking.className = `tag ${sample.velocityError < 0.2 ? 'good' : 'warn'}`;
+    const trackingGood = sample.vxError < 0.2 && sample.vyError < 0.2 && sample.yawError < 0.25;
+    tracking.textContent = trackingGood ? '追踪良好' : '误差偏大';
+    tracking.className = `tag ${trackingGood ? 'good' : 'warn'}`;
   }
   if (now - rateStarted >= 700) {
     realtimeRate = rateSteps * 0.02 * 1000 / (now - rateStarted);

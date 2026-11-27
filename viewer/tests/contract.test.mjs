@@ -28,7 +28,11 @@ test('policy and physics share the exact joint and actuator contract', () => {
   for (const key of ['defaultQ', 'actionScale', 'kp', 'kd', 'effort', 'frictionStatic', 'frictionDynamic']) {
     assert.deepEqual(policy[key], assets[key], key);
   }
-  assert.deepEqual(assets.commandRanges, { vx: [-1.0, 1.0], vy: [-1.0, 1.0], wz: [-1.0, 1.0] });
+  assert.deepEqual(assets.commandRanges, {
+    vx: [-0.8, 0.8].map(Math.fround),
+    vy: [-0.6, 0.6].map(Math.fround),
+    wz: [-0.8, 0.8].map(Math.fround),
+  });
   assert.equal(assets.physics.timestep, 0.005);
   assert.equal(assets.physics.decimation, 4);
   assert.equal(assets.starts.walking.length, 376);
@@ -74,6 +78,9 @@ test('body-frame commands, heading control and world-to-heading telemetry agree 
   assert.ok(Math.abs(sample.vx - 0.1) < 1e-12);
   assert.ok(Math.abs(sample.vy + 0.4) < 1e-12);
   assert.ok(sample.velocityError < 1e-12);
+  assert.equal(sample.targetVx, 0.1);
+  assert.equal(sample.targetVy, -0.4);
+  assert.ok(sample.vxError < 1e-12 && sample.vyError < 1e-12 && sample.yawError < 1e-12);
   assert.equal(sample.upright, true);
   qpos[2] = 0.1;
   assert.equal(telemetry(qpos, qvel, bodyTarget).upright, false);

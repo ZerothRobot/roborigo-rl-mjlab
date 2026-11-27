@@ -23,8 +23,8 @@ function maxDelta(a, b) {
   return peak;
 }
 
-test('latest policy is the selected native 12550-step averaged actor', () => {
-  assert.equal(manifest.iteration, 12550);
+test('latest policy is the evaluated native 91200-step averaged actor', () => {
+  assert.equal(manifest.iteration, 91200);
   assert.equal(manifest.policy, 'avg');
   assert.equal(manifest.inputDim, 288);
   assert.equal(manifest.outputDim, 21);

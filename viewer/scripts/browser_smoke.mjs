@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const viewerRoot = fileURLToPath(new URL('../', import.meta.url));
 const tmpRoot = path.join(viewerRoot, '.tmp');
-const actuatorReportPath = path.join(viewerRoot, 'reports', 'actuator-fallen-12550.json');
+const actuatorReportPath = path.join(viewerRoot, 'reports', 'actuator-fallen-91200.json');
 const motorScreenshotPath = path.join(tmpRoot, 'actuator-panel.png');
 await mkdir(tmpRoot, { recursive: true });
 await mkdir(path.dirname(actuatorReportPath), { recursive: true });
@@ -167,7 +167,7 @@ try {
   assert.equal(metrics.visualNodes, 22);
   assert.equal(metrics.collisionNodes, 22);
   assert.ok(metrics.collisionVisible);
-  assert.deepEqual(metrics.policySwitches.map((item) => item.iteration), [8550, 12550]);
+  assert.deepEqual(metrics.policySwitches.map((item) => item.iteration), [8550, 91200]);
   assert.ok(metrics.policySwitches.every((item) => item.finite));
   assert.ok(metrics.renderedTriangles > 0);
   assert.ok(metrics.canvas[0] > 0 && metrics.canvas[1] > 0);
