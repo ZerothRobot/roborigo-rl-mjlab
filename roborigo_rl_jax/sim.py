@@ -26,7 +26,7 @@ from mujoco import mjx
 from . import amp, env, resets
 from .kin import Kinematics
 from .rot import axis_angle_to_mat, mm3, mv3, quat_to_mat, tr3
-from .terrain import TerrainCourse
+from .terrain import TERRAIN_TYPES, TerrainCourse
 
 XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
@@ -36,6 +36,14 @@ DIVERGED = 1e3  # |qvel| beyond this counts as a physics failure
 NCONMAX, NJMAX = 64, 640  # contact and constraint pools per world
 WALK_DIR = "data/roborigo/gait"
 FLOOR_DIR = "data/roborigo/recovery"
+
+
+def terrain_edge_reached(xy, origin, episode_length, half_size, threshold_fraction=.95):
+    """mjlab-style successful sub-terrain traversal; never fires on the first two steps."""
+    displacement = jnp.abs(xy - origin)
+    return ((episode_length > 2) &
+            ((displacement[:, 0] > half_size * threshold_fraction) |
+             (displacement[:, 1] > half_size * threshold_fraction)))
 
 
 def contact_budget(num_envs: int, nconmax: int, nccdmax: int = 0):
@@ -165,6 +173,8 @@ class State(NamedTuple):
     cmd: env.Cmd
     c_obs: jax.Array  # (N, 3) the command in the current observation
     terrain_origin: jax.Array  # (N, 3) static-course reset origin; zeros on flat
+    terrain_level: jax.Array  # (N,) independent mjlab-style curriculum row per environment
+    terrain_type: jax.Array  # (N,) fixed terrain column per environment
     t: jax.Array  # (N,) episode counter
     was_up: jax.Array  # (N,) the robot has been up in this episode (it started up, or has risen since)
     down: jax.Array  # (N,) the episode started with the robot not up (a get-up start)
@@ -310,11 +320,14 @@ class Sim:
         m, w = self.m, s.world
         return jnp.concatenate((w.geom_friction[:, self.foot_geoms[0], :1], w.body_ipos[:, self.torso] - m.body_ipos[self.torso], w.rand), -1)
 
-    def set_terrain(self, s: State, level: int) -> State:
-        """Select a static course row; only future reset origins change."""
+    def set_terrain(self, s: State, level) -> State:
+        """Set course rows for evaluation/initialization; episodes then advance independently."""
         if self.course is None:
             return s
-        return s._replace(terrain_origin=jnp.asarray(self.course.origins_for(level, self.N)))
+        levels = jnp.broadcast_to(jnp.clip(jnp.asarray(level, jnp.int32), 0, 10), (self.N,))
+        types = jnp.arange(self.N, dtype=jnp.int32) % len(TERRAIN_TYPES)
+        origins = jnp.asarray(self.course.origins)[levels, types]
+        return s._replace(terrain_origin=origins, terrain_level=levels, terrain_type=types)
 
     # ------------------------------------------------------------------ setup
     def world(self, key) -> World:
@@ -399,7 +412,8 @@ class Sim:
         z, zi, zb = jnp.zeros((N,), jnp.float32), jnp.zeros((N,), jnp.int32), jnp.zeros((N,), bool)
         cmd = env.Cmd(jnp.zeros((N, 3)), z, zb, zb, z, jnp.ones(3, jnp.float32))
         s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)),
-                  jnp.zeros((N, 3)), zi, jnp.ones((N,), bool), jnp.zeros((N,), bool), zi, zi,
+                  jnp.zeros((N, 3)), zi, jnp.arange(N, dtype=jnp.int32) % len(TERRAIN_TYPES),
+                  zi, jnp.ones((N,), bool), jnp.zeros((N,), bool), zi, zi,
                   jnp.zeros((N, len(env.TERMS))), key)  # fmt: skip
         s = self.set_terrain(s, 0)
         s = self._reset(s, jnp.ones((N,), bool), k_reset)
@@ -464,7 +478,9 @@ class Sim:
         up1 = env.is_up(v.height, S1[1])
         terminated = jnp.where(s.was_up, touch, (t >= env.GETUP_STEPS) & ~up1) | diverged
         was_up1 = s.was_up | up1
-        timeout = t >= env.MAX_EPISODE
+        terrain_edge = (terrain_edge_reached(data.qpos[:, :2], s.terrain_origin[:, :2], t, self.course.half)
+                        if self.course is not None else jnp.zeros((N,), bool))
+        timeout = (t >= env.MAX_EPISODE) | terrain_edge
         terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, self.q_soft)
         parts = env.weighted(terms)
         parts = jnp.where(diverged[:, None], 0.0, jnp.stack([parts[k] for k in env.TERMS], -1))
@@ -472,14 +488,38 @@ class Sim:
         done = terminated | timeout
         ep_sums = s.ep_sums + parts
         fin = done.astype(jnp.float32)
+        edge_success = terrain_edge & ~terminated
+        level_after = s.terrain_level
+        move_up = jnp.zeros((N,), bool)
+        move_down = jnp.zeros((N,), bool)
+        if self.course is not None:
+            # mjlab terrain_levels_vel: independent rows, displacement-based promotion/demotion.
+            distance = jnp.linalg.norm(data.qpos[:, :2] - s.terrain_origin[:, :2], axis=-1)
+            move_up = done & edge_success
+            commanded = jnp.where(s.cmd.is_standing[:, None], 0.0, s.cmd.vel[:, :2])
+            required = jnp.linalg.norm(commanded, axis=-1) * env.EPISODE_S * .5
+            move_down = done & ~move_up & (distance < required)
+            level_after = jnp.clip(s.terrain_level + move_up.astype(jnp.int32) - move_down.astype(jnp.int32), 0, 10)
+        promoted = done & (level_after > s.terrain_level)
+        demoted = done & (level_after < s.terrain_level)
+        episode_seconds = jnp.where(edge_success, jnp.maximum(t, 1) * env.DT, env.EPISODE_S)
         stats = {"reward": reward.mean(), "done": fin.sum(), "terminated": terminated.sum().astype(jnp.float32), "len_sum": (fin * t).sum(),
-                 "rew_sums": (fin[:, None] * ep_sums).sum(0) / env.EPISODE_S, "diverged": diverged.sum().astype(jnp.float32),
+                 "rew_sums": (fin[:, None] * ep_sums / episode_seconds[:, None]).sum(0), "diverged": diverged.sum().astype(jnp.float32),
                  "nacon": data._impl.nacon[0] / data._impl.contact__dist.shape[0],
                  "overflow_ccd": ((overflow & 16) != 0).astype(jnp.float32),
                  "term_geom": (((v.clearance.min(-1) < 0) == terminated) | diverged | ~s.was_up).mean(),  # imagination's geometric termination agrees
                  "down_done": (fin * s.down).sum(), "down_up": (fin * s.down * was_up1).sum(), "up_frac": was_up1.mean(),
-                 "self_hits": hits.mean(), "foot_contact": contact.mean(), "terrain_contact": terrain_contact.mean()}  # fmt: skip
+                 "self_hits": hits.mean(), "foot_contact": contact.mean(), "terrain_contact": terrain_contact.mean(),
+                 "terrain_edge": (fin * edge_success).sum(), "terrain_promote": promoted.sum().astype(jnp.float32),
+                 "terrain_demote": demoted.sum().astype(jnp.float32), "terrain_level_mean": level_after.mean(),
+                 "terrain_level_max": level_after.max()}  # fmt: skip
+        for i, name in enumerate(TERRAIN_TYPES):
+            mask = s.terrain_type == i
+            stats[f"terrain_type_{name}"] = (level_after * mask).sum() / jnp.maximum(mask.sum(), 1)
         s1 = s._replace(data=data, a_last=a, a_ode=a if clean is None else clean.astype(jnp.float32), t=t, was_up=was_up1, ep_sums=ep_sums)
+        if self.course is not None:
+            origins = jnp.asarray(self.course.origins)[level_after, s.terrain_type]
+            s1 = s1._replace(terrain_origin=origins, terrain_level=level_after)
         s1 = self._reset(s1, done, k_reset)
         cmd = env.tick(s1.cmd, k_cmd)
         push_t = s1.push_t + 1

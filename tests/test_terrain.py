@@ -35,3 +35,14 @@ def test_course_xml_compiles_without_robot():
     assert np.all(np.isfinite(m.hfield_data))
     assert m.hfield_data.min() >= 0
     assert m.hfield_data.max() <= 1
+
+
+def test_mjlab_subterrain_edge_rule():
+    import jax.numpy as jnp
+    from roborigo_rl_jax.sim import terrain_edge_reached
+
+    origins = jnp.zeros((4, 2))
+    xy = jnp.asarray([[1.89, 0.0], [1.91, 0.0], [0.0, -1.91], [2.5, 0.0]])
+    steps = jnp.asarray([3, 3, 3, 2])
+    reached = np.asarray(terrain_edge_reached(xy, origins, steps, 2.0))
+    assert reached.tolist() == [False, True, True, False]

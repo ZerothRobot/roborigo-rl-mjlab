@@ -38,6 +38,7 @@ import numpy as np
 from . import amp, critic, env, nets, optim
 from . import buffer as rb
 from .sim import Sim, unflatten
+from .terrain import TERRAIN_TYPES
 
 # error floors of the world-model loss for the state's position, rotation, velocity and angular velocity (then q: 3e-3, qd: 5e-2)
 ERR_FLOOR = ((3, 3e-3), (3, 5e-3), (3, 2e-2), (3, 5e-2))
@@ -588,7 +589,8 @@ class RoboRigoRL:
         return out, {**aux, "gn": gn, "gn_gated": (finite & ~ok).astype(jnp.float32)}
 
     # ------------------------------------------------------------------ iteration programs
-    SUMMED = ("done", "terminated", "len_sum", "rew_sums", "diverged", "down_done", "down_up", "pushes")
+    SUMMED = ("done", "terminated", "len_sum", "rew_sums", "diverged", "down_done", "down_up", "pushes", "terrain_edge",
+              "terrain_promote", "terrain_demote")
 
     def collect_iter(self, carry):
         key, k_c = jax.random.split(carry["key"])
@@ -754,7 +756,6 @@ def main(argv=None):
     for _ in range(-(-cfg.warmup_steps // cfg.env_steps)):
         carry, _ = progs["collect"](carry)
     last_ckpt, n_ckpt, prev_s, prev_env = 0.0, 0, 0.0, 0.0
-    terrain_since = 0.0
     while True:
         cs, ls = [], []
         for _ in range(cfg.log_every):
@@ -771,19 +772,14 @@ def main(argv=None):
         rew = np.sum([x["rew_sums"] for x in cs], 0) / n_done
         st = {"ep_len": sum(float(x["len_sum"]) for x in cs) / n_done, "done": n_done, "fell": sum(float(x["terminated"]) for x in cs) / n_done,
               **{f"rew_{k}": float(v) for k, v in zip(env.TERMS, rew)},
-              **{k: float(np.mean([x[k] for x in cs])) for k in ("reward", "nacon", "overflow_ccd", "nonfinite_env", "up_frac", "term_geom", "self_hits", "foot_contact", "terrain_contact")},
-              **{k: sum(float(x[k]) for x in cs) for k in ("diverged", "down_done", "down_up", "pushes")},
+              **{k: float(np.mean([x[k] for x in cs])) for k in ("reward", "nacon", "overflow_ccd", "nonfinite_env", "up_frac", "term_geom", "self_hits", "foot_contact", "terrain_contact", "terrain_level_mean", "terrain_level_max", *[f"terrain_type_{name}" for name in TERRAIN_TYPES])},
+              **{k: sum(float(x[k]) for x in cs) for k in ("diverged", "down_done", "down_up", "pushes", "terrain_edge", "terrain_promote", "terrain_demote")},
               **{k: float(np.mean([x[k] for x in ls])) for k in ls[0]}, **{k: float(v) for k, v in ev.items()}}  # fmt: skip
         train_s = time.time() - t0
-        if cfg.terrain and cfg.curriculum:
-            # Ten static rows, at least 10 minutes per row.  Failure holds the row; no speed or network changes.
-            level = int(carry["terrain_level"])
-            if level < 10 and train_s - terrain_since >= 600 and st["up_frac"] >= .97 and st["ep_len"] >= 920 and st["reward"] >= .020:
-                level += 1
-                terrain_since = train_s
-                carry["env"] = xs.sim.set_terrain(carry["env"], level)
-                print(f"[roborigo-rl-jax] terrain level {level}", flush=True)
-            carry = {**carry, "speed_scale": jnp.ones(3, jnp.float32), "terrain_level": jnp.asarray(level, jnp.int32),
+        if cfg.terrain:
+            # The simulator advances each environment independently using mjlab's displacement rule.
+            level = float(st["terrain_level_mean"])
+            carry = {**carry, "speed_scale": jnp.ones(3, jnp.float32), "terrain_level": jnp.asarray(int(round(level)), jnp.int32),
                      "terrain_scale": jnp.asarray(level / 10, jnp.float32)}
             st.update(curriculum_level=level, speed_scale=[1.0, 1.0, 1.0], terrain_scale=level / 10)
         elif cfg.curriculum:
@@ -807,7 +803,7 @@ def main(argv=None):
               + (f" | ppo clip {st['ppo_clipfrac']:.2f} |logr| {st['ppo_logr']:.2f} gn {st['ppo_gn']:.3f} r {st['ppo_r']:.4f} cos bptt {st['ppo_cos_bp']:.3f} halves {st['ppo_cos_half']:.3f}" if xs.ppo else "")
               + (f" | gated wm {st['wm_gated']:.2f} gn {st['gn_gated']:.2f}" if st["wm_gated"] or st["gn_gated"] else "")
               + (f" | CCD OVERFLOW {st['overflow_ccd']:.2f}" if st["overflow_ccd"] else "")
-              + (f" | terrain L{int(carry['terrain_level'])} x{float(carry['terrain_scale']):.1f} contact {st['terrain_contact']:.2f} row {(train_s - terrain_since) / 60:.1f} min" if cfg.terrain else "")
+              + (f" | terrain L{st['terrain_level_mean']:.2f}/{st['terrain_level_max']:.0f} contact {st['terrain_contact']:.2f} edge {st['terrain_edge'] / n_done:.2f} up {st['terrain_promote']:.0f} down {st['terrain_demote']:.0f}" if cfg.terrain else "")
               + (f" | diverged {st['diverged']:.0f}" if st["diverged"] else ""), flush=True)  # fmt: skip
         prev_s, prev_env = train_s, env_steps
         if train_s - last_ckpt >= 60 * cfg.ckpt_minutes or train_s >= 60 * cfg.minutes:
