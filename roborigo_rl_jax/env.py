@@ -284,7 +284,7 @@ WEIGHTS = {
     "joint_speed": -0.05,  # squared excess beyond rated output speed (12 rad/s for ankles)
     "joint_limits": -10.0,
     "action_rate": -0.01,
-    "foot_clearance": -0.25,  # normalized shortfall below 4 cm during commanded swing, only while up
+    "foot_clearance": -0.25,  # absolute error from 6 cm, weighted by foot XY speed during commanded locomotion
     "foot_flight": -0.10,  # both feet airborne during commanded locomotion, only while up
     "foot_slip": -1.0,
     "self_collision": -0.1,
@@ -293,7 +293,7 @@ WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)  # empty: RoboRi
 TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = 0.25  # std (m/s) of the linear tracking kernel
 TRACK_ANG_STD = 0.5  # std (rad/s) of the yaw-rate part of the angular tracking kernel
-FOOT_CLEARANCE = 0.04  # m, one-sided swing target; higher clearance is not penalized
+FOOT_CLEARANCE = 0.06  # m, mjlab-style velocity-weighted target, scaled conservatively for RoboRigo
 RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as RoboRigo RL JAX, about 0.347 m
 
 
@@ -330,8 +330,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     up = is_up(kin.base_h, R1).astype(jnp.float32) * (1 - rec)
     moving_up = active * up
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * contact, -1) * moving_up
-    shortfall = jnp.clip((FOOT_CLEARANCE - kin.foot_h) / FOOT_CLEARANCE, 0.0, 1.0)
-    clearance = jnp.sum(shortfall * (1 - contact), -1) * moving_up
+    clearance = jnp.sum(jnp.abs(kin.foot_h - FOOT_CLEARANCE) * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up
     flight = jnp.prod(1 - contact, axis=-1) * moving_up
     over_speed = jnp.clip((jnp.abs(qd1) - VELOCITY_LIMIT) / VELOCITY_LIMIT, 0.0, 4.0)
     std = jnp.where(active[:, None] > 0, POSTURE_WALK_STD, POSTURE_STD)

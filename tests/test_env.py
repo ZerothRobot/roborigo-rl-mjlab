@@ -109,10 +109,24 @@ def test_rewards_and_amp_frame_shapes():
     assert set(terms) == set(env.TERMS)
     assert all(v.shape == (N,) and bool(jnp.isfinite(v).all()) for v in terms.values())
     assert float(terms["rise"].max()) == 0.0  # up: no rise penalty
-    moving = env.reward_terms(S, S, kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), jnp.tile(jnp.asarray([.4, 0, 0]), (N, 1)),
-                              jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N),
-                              jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3))
+    move_cmd = jnp.tile(jnp.asarray([.4, 0, 0]), (N, 1))
+    q_soft = jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3)
+    moving = env.reward_terms(S, S, kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
+                              jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
     np.testing.assert_allclose(np.asarray(moving["posture"]), 1.0, rtol=1e-6)  # variable posture remains active while walking
+    target_kin = kin._replace(foot_h=jnp.full((N, 2), env.FOOT_CLEARANCE), foot_v=jnp.ones((N, 2, 3)))
+    at_target = env.reward_terms(S, S, target_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
+                                 jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
+    np.testing.assert_allclose(np.asarray(at_target["foot_clearance"]), 0.0, atol=1e-7)
+    low_kin = target_kin._replace(foot_h=jnp.zeros((N, 2)).at[0, 0].set(0.0),
+                                  foot_v=jnp.zeros((N, 2, 3)).at[0, 0, 0].set(1.0))
+    low = env.reward_terms(S, S, low_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
+                           jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
+    np.testing.assert_allclose(np.asarray(low["foot_clearance"])[0], env.FOOT_CLEARANCE, rtol=1e-6)
+    high_kin = low_kin._replace(foot_h=jnp.zeros((N, 2)).at[0, 0].set(env.FOOT_CLEARANCE + 0.02))
+    high = env.reward_terms(S, S, high_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
+                            jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
+    np.testing.assert_allclose(np.asarray(high["foot_clearance"])[0], 0.02, rtol=1e-6)
     amp.use_wrists(True)
     f = amp.frame(S, jnp.zeros((N, 4, 3)))
     assert f.shape == (N, amp.FRAME_DIM) == (N, 60)
