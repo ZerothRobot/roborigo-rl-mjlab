@@ -76,6 +76,7 @@ class Config:
     push: int = 1  # all six root velocity components overwritten within PUSH_ROOT every 1 to 3 s
     random_start: int = 1  # initial episode counters uniform in [0, 1000), so that episodes end at different times
     term_tau: float = 0.02  # width (m) of the sigmoid that gives imagined contact terminations their gradient
+    terrain: int = 0  # 1: static 10-level single-terrain course; learned modules and command envelope stay unchanged
     # motion priors (amp.py, getup_amp.py)
     amp_w: float = 2.0  # > 0: AMP on (and the style weight when amp_lerp = 0); 0: AMP off
     amp_lerp: float = 0.5  # > 0: r = (1 - amp_lerp) r_task + amp_lerp dt mix; 0: r = r_task + amp_w dt mix
@@ -160,7 +161,7 @@ class RoboRigoRL:
     def __init__(self, cfg: Config):
         self.cfg = c = cfg
         set_jax(c.jax_cache)
-        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push), nccdmax=c.nccdmax)
+        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push), nccdmax=c.nccdmax, terrain=bool(c.terrain))
         self.J = self.JS = env.J  # joints (actions, targets) and the world model's q, qd
         self.ode = bool(c.ode)
         self.ode_dmax = c.ode_dmax if c.ode_dmax > 0 else None
@@ -735,6 +736,11 @@ def main(argv=None):
     if cfg.load_checkpoint:
         carry = load_full(carry, cfg.load_checkpoint)
         print(f"[roborigo-rl-jax] resumed full state from {cfg.load_checkpoint}", flush=True)
+    if cfg.terrain:
+        # Only the real environment is new: retain every learned component and the full-speed command envelope.
+        carry = {**carry, "speed_scale": jnp.ones(3, jnp.float32), "terrain_level": jnp.zeros((), jnp.int32),
+                 "terrain_scale": jnp.zeros((), jnp.float32)}
+        carry["env"] = xs.sim.set_terrain(carry["env"], 0)
     print(f"[roborigo-rl-jax] {cfg.num_envs} envs, world-model input {xs.wm_in}, actor input {env.OBS_DIM}, "
           f"buffer {sum(v.nbytes for v in jax.tree.leaves(carry['buf'])) / 2**30:.2f} GiB, "
           f"contacts {xs.sim.naconmax}, CCD {xs.sim.naccdmax}, device {jax.devices()[0]}", flush=True)  # fmt: skip
@@ -748,6 +754,7 @@ def main(argv=None):
     for _ in range(-(-cfg.warmup_steps // cfg.env_steps)):
         carry, _ = progs["collect"](carry)
     last_ckpt, n_ckpt, prev_s, prev_env = 0.0, 0, 0.0, 0.0
+    terrain_since = 0.0
     while True:
         cs, ls = [], []
         for _ in range(cfg.log_every):
@@ -764,10 +771,22 @@ def main(argv=None):
         rew = np.sum([x["rew_sums"] for x in cs], 0) / n_done
         st = {"ep_len": sum(float(x["len_sum"]) for x in cs) / n_done, "done": n_done, "fell": sum(float(x["terminated"]) for x in cs) / n_done,
               **{f"rew_{k}": float(v) for k, v in zip(env.TERMS, rew)},
-              **{k: float(np.mean([x[k] for x in cs])) for k in ("reward", "nacon", "overflow_ccd", "nonfinite_env", "up_frac", "term_geom", "self_hits", "foot_contact")},
+              **{k: float(np.mean([x[k] for x in cs])) for k in ("reward", "nacon", "overflow_ccd", "nonfinite_env", "up_frac", "term_geom", "self_hits", "foot_contact", "terrain_contact")},
               **{k: sum(float(x[k]) for x in cs) for k in ("diverged", "down_done", "down_up", "pushes")},
               **{k: float(np.mean([x[k] for x in ls])) for k in ls[0]}, **{k: float(v) for k, v in ev.items()}}  # fmt: skip
-        if cfg.curriculum:
+        train_s = time.time() - t0
+        if cfg.terrain and cfg.curriculum:
+            # Ten static rows, at least 10 minutes per row.  Failure holds the row; no speed or network changes.
+            level = int(carry["terrain_level"])
+            if level < 10 and train_s - terrain_since >= 600 and st["up_frac"] >= .97 and st["ep_len"] >= 920 and st["reward"] >= .020:
+                level += 1
+                terrain_since = train_s
+                carry["env"] = xs.sim.set_terrain(carry["env"], level)
+                print(f"[roborigo-rl-jax] terrain level {level}", flush=True)
+            carry = {**carry, "speed_scale": jnp.ones(3, jnp.float32), "terrain_level": jnp.asarray(level, jnp.int32),
+                     "terrain_scale": jnp.asarray(level / 10, jnp.float32)}
+            st.update(curriculum_level=level, speed_scale=[1.0, 1.0, 1.0], terrain_scale=level / 10)
+        elif cfg.curriculum:
             level = max(int(carry["terrain_level"]), env.curriculum_level(st))
             speed_scale = jnp.asarray(env.SPEED_STAGES[level], jnp.float32)
             terrain_scale = jnp.asarray(level / (len(env.SPEED_STAGES) - 1), jnp.float32)
@@ -775,7 +794,6 @@ def main(argv=None):
             st["curriculum_level"] = level
             st["speed_scale"] = [float(x) for x in np.asarray(speed_scale)]
             st["terrain_scale"] = float(terrain_scale)
-        train_s = time.time() - t0
         it, env_steps = int(carry["it"]), float(carry["env_steps"])
         logf.write(json.dumps({"it": it, "train_s": train_s, "wall_s": time.time() - t_launch, "env_steps": env_steps, "nonfinite": int(carry["nonfinite"]), **st}) + "\n")
         # len: mean length of finished episodes, fell: their share ended by a fall, lin / ang: tracking terms per episode second
@@ -789,6 +807,7 @@ def main(argv=None):
               + (f" | ppo clip {st['ppo_clipfrac']:.2f} |logr| {st['ppo_logr']:.2f} gn {st['ppo_gn']:.3f} r {st['ppo_r']:.4f} cos bptt {st['ppo_cos_bp']:.3f} halves {st['ppo_cos_half']:.3f}" if xs.ppo else "")
               + (f" | gated wm {st['wm_gated']:.2f} gn {st['gn_gated']:.2f}" if st["wm_gated"] or st["gn_gated"] else "")
               + (f" | CCD OVERFLOW {st['overflow_ccd']:.2f}" if st["overflow_ccd"] else "")
+              + (f" | terrain L{int(carry['terrain_level'])} x{float(carry['terrain_scale']):.1f} contact {st['terrain_contact']:.2f} row {(train_s - terrain_since) / 60:.1f} min" if cfg.terrain else "")
               + (f" | diverged {st['diverged']:.0f}" if st["diverged"] else ""), flush=True)  # fmt: skip
         prev_s, prev_env = train_s, env_steps
         if train_s - last_ckpt >= 60 * cfg.ckpt_minutes or train_s >= 60 * cfg.minutes:

@@ -26,6 +26,7 @@ from mujoco import mjx
 from . import amp, env, resets
 from .kin import Kinematics
 from .rot import axis_angle_to_mat, mm3, mv3, quat_to_mat, tr3
+from .terrain import TerrainCourse
 
 XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
@@ -46,15 +47,16 @@ def contact_budget(num_envs: int, nconmax: int, nccdmax: int = 0):
     return num_envs * nconmax, num_envs * (nccdmax or nconmax)
 
 
-def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: int = 50) -> mujoco.MjModel:
-    """The compiled scene: floor plus RoboRigo's native visuals and collision meshes, without sensors."""
-    world = mujoco.MjSpec()
+def build_scene(iterations: int = 10, ls_iterations: int = 20, ccd_iterations: int = 50, course: TerrainCourse | None = None) -> mujoco.MjModel:
+    """The compiled scene: floor plus RoboRigo, optionally with a static terrain-course grid."""
+    world = mujoco.MjSpec.from_string(course.xml()) if course is not None else mujoco.MjSpec()
     world.copy_during_attach = True
     o = world.option
     o.timestep, o.iterations, o.ls_iterations, o.ccd_iterations = env.SIM_DT, iterations, ls_iterations, ccd_iterations
     o.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     o.cone = mujoco.mjtCone.mjCONE_PYRAMIDAL
-    world.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.01])
+    if course is None:
+        world.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.01])
     robot = mujoco.MjSpec.from_file(XML)
     for s in list(robot.sensors):
         robot.delete(s)
@@ -162,6 +164,7 @@ class State(NamedTuple):
     a_ode: jax.Array  # (N, J) last action without exploration noise (the ODE actor integrates from it)
     cmd: env.Cmd
     c_obs: jax.Array  # (N, 3) the command in the current observation
+    terrain_origin: jax.Array  # (N, 3) static-course reset origin; zeros on flat
     t: jax.Array  # (N,) episode counter
     was_up: jax.Array  # (N,) the robot has been up in this episode (it started up, or has risen since)
     down: jax.Array  # (N,) the episode started with the robot not up (a get-up start)
@@ -220,13 +223,15 @@ def load_bank(directory: str):
 class Sim:
     def __init__(self, num_envs: int = 4096, nconmax: int = NCONMAX, njmax: int = NJMAX, walk_dir: str = WALK_DIR,
                  floor_dir: str = FLOOR_DIR, random_start: bool = True, seed: int = 0, reset_floor: float = 0.2,
-                 prob_shove: float = 0.0, push: bool = True, physics: bool = True, nccdmax: int = 0):  # fmt: skip
+                 prob_shove: float = 0.0, push: bool = True, physics: bool = True, nccdmax: int = 0, terrain: bool = False):  # fmt: skip
         """physics=False: everything but MuJoCo Warp's model and data (no GPU): the scene, kinematics, reset banks and `_fresh`, for
         checks on the CPU. nccdmax is a per-world CCD budget; zero preserves the original naccdmax=naconmax allocation."""
         self.N, self.random_start, self.seed = num_envs, random_start, seed
         self.naconmax, self.naccdmax = contact_budget(num_envs, nconmax, nccdmax)
         self.reset_floor, self.prob_shove, self.push = reset_floor, prob_shove, push
-        self.m = m = build_scene()
+        self.course = TerrainCourse() if terrain else None
+        self.m = m = build_scene(course=self.course)
+        self.terrain_specs = self.course.geoms if self.course is not None else []
         assert m.nu == env.J and m.nq == 7 + env.J
         assert tuple(m.joint(m.actuator_trnid[i, 0]).name.removeprefix("robot_").removesuffix("_joint") for i in range(m.nu)) == env.DOF
         self.qa, self.va = np.arange(7, 7 + env.J), np.arange(6, 6 + env.J)
@@ -254,6 +259,10 @@ class Sim:
             self.foot_side[g] = feet.index(int(m.geom_bodyid[g]))
         self.is_term = np.isin(np.arange(m.ngeom), self.term_geoms)
         self.floor_id = m.geom("floor").id
+        self.terrain_geoms = np.asarray([g for g in range(m.ngeom) if m.geom(g).name.startswith("terrain_")], np.int32)
+        assert len(self.terrain_geoms) == len(self.terrain_specs)
+        self.ground_geom = np.isin(np.arange(m.ngeom), np.concatenate(([self.floor_id], self.terrain_geoms)))
+        self.terrain_geom = np.isin(np.arange(m.ngeom), self.terrain_geoms)
         self.robot_geom = np.asarray([m.body(int(m.geom_bodyid[g])).name.startswith("robot_") for g in range(m.ngeom)])
         self.walk = load_bank(walk_dir)
         self.floor = resets.load(floor_dir, "floor", env.UP_HEIGHT, env.UP_TILT) if reset_floor > 0 else resets.empty(env.J)
@@ -301,6 +310,12 @@ class Sim:
         m, w = self.m, s.world
         return jnp.concatenate((w.geom_friction[:, self.foot_geoms[0], :1], w.body_ipos[:, self.torso] - m.body_ipos[self.torso], w.rand), -1)
 
+    def set_terrain(self, s: State, level: int) -> State:
+        """Select a static course row; only future reset origins change."""
+        if self.course is None:
+            return s
+        return s._replace(terrain_origin=jnp.asarray(self.course.origins_for(level, self.N)))
+
     # ------------------------------------------------------------------ setup
     def world(self, key) -> World:
         m, N = self.m, self.N
@@ -339,7 +354,7 @@ class Sim:
         u = jax.random.uniform(key, (self.N,), minval=env.PUSH_INTERVAL[0], maxval=env.PUSH_INTERVAL[1])
         return (u / env.DT).astype(jnp.int32)
 
-    def _fresh(self, key, world: World):
+    def _fresh(self, key, world: World, terrain_origin=None):
         """Fresh start states for every env (`_reset` applies them where an episode ended): a walking frame (no noise, the clip's
         heading), or with probability reset_floor a not-up frame of a get-up clip (random heading, roll / pitch / joint / velocity
         noise); prob_shove of the starts that are up get a kick of the velocities."""
@@ -348,11 +363,12 @@ class Sim:
         i = jax.random.randint(kw, (N,), 0, world.walk["z"].shape[0])
         wb = world.walk
         q = jnp.clip(wb["q"][i], self.q_soft[:, 0], self.q_soft[:, 1])
-        qpos = jnp.concatenate((jnp.zeros((N, 2)), wb["z"][i][:, None], wb["quat"][i], q), -1)
+        origin = jnp.zeros((N, 3)) if terrain_origin is None else terrain_origin
+        qpos = jnp.concatenate((origin[:, :2], origin[:, 2:3] + wb["z"][i][:, None], wb["quat"][i], q), -1)
         qvel = jnp.concatenate((wb["v"][i], mv3(tr3(quat_to_mat(wb["quat"][i])), wb["w"][i]), wb["qd"][i]), -1)
         if self.reset_floor > 0:
             z, quat, v, w, fq, fqd, _ = resets.states(kf, world.floor, N, "floor", self.q_soft[:, 0], self.q_soft[:, 1])
-            fpos = jnp.concatenate((jnp.zeros((N, 2)), z[:, None], quat, fq), -1)
+            fpos = jnp.concatenate((origin[:, :2], origin[:, 2:3] + z[:, None], quat, fq), -1)
             fvel = jnp.concatenate((v, mv3(tr3(quat_to_mat(quat)), w), fqd), -1)
             floor = jax.random.uniform(ku, (N,)) < self.reset_floor
             qpos, qvel = jnp.where(floor[:, None], fpos, qpos), jnp.where(floor[:, None], fvel, qvel)
@@ -367,7 +383,7 @@ class Sim:
     def _reset(self, s: State, done, key) -> State:
         """Reset the envs where `done`: start state (`_fresh`), command drawn anew, last action zero, push schedule restarted."""
         kf, kc, kp = jax.random.split(key, 3)
-        qpos, qvel, was_up = self._fresh(kf, s.world)
+        qpos, qvel, was_up = self._fresh(kf, s.world, s.terrain_origin)
         on = done[:, None]
         d = s.data.replace(qpos=jnp.where(on, qpos, s.data.qpos), qvel=jnp.where(on, qvel, s.data.qvel), qacc_warmstart=jnp.where(on, 0.0, s.data.qacc_warmstart))
         cmd = env.where_cmd(done, env.sample_cmd(kc, self.N, s.cmd.scale), s.cmd)
@@ -382,8 +398,10 @@ class Sim:
         data = jax.vmap(lambda q: self.dx.replace(qpos=q))(jnp.zeros((N, self.m.nq), jnp.float32))
         z, zi, zb = jnp.zeros((N,), jnp.float32), jnp.zeros((N,), jnp.int32), jnp.zeros((N,), bool)
         cmd = env.Cmd(jnp.zeros((N, 3)), z, zb, zb, z, jnp.ones(3, jnp.float32))
-        s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)), zi, jnp.ones((N,), bool),
-                  jnp.zeros((N,), bool), zi, zi, jnp.zeros((N, len(env.TERMS))), key)  # fmt: skip
+        s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)),
+                  jnp.zeros((N, 3)), zi, jnp.ones((N,), bool), jnp.zeros((N,), bool), zi, zi,
+                  jnp.zeros((N, len(env.TERMS))), key)  # fmt: skip
+        s = self.set_terrain(s, 0)
         s = self._reset(s, jnp.ones((N,), bool), k_reset)
         if self.random_start:  # episodes then end at different times (a get-up start keeps its full time to rise)
             s = s._replace(t=jnp.where(s.down, 0, jax.random.randint(k_t, (N,), 0, env.MAX_EPISODE)))
@@ -403,15 +421,18 @@ class Sim:
         normal = (im.efc__force[w[:, None], jnp.maximum(rows, 0)] * (rows >= 0)).sum(-1)  # the normal force: the sum of a contact's rows
         g0, g1 = im.contact__geom[:, 0], im.contact__geom[:, 1]
         robot, side, term = jnp.asarray(self.robot_geom), jnp.asarray(self.foot_side), jnp.asarray(self.is_term)
-        floor = (g0 == self.floor_id) | (g1 == self.floor_id)
+        ground = jnp.asarray(self.ground_geom)
+        is_ground = ground[g0] | ground[g1]
+        on_terrain = jnp.asarray(self.terrain_geom)[g0] | jnp.asarray(self.terrain_geom)[g1]
         fside = jnp.maximum(side[g0], side[g1])
-        foot = valid & floor & (fside >= 0)
+        foot = valid & is_ground & (fside >= 0)
         found = jnp.zeros((N, 2)).at[w, jnp.maximum(fside, 0)].max(foot.astype(jnp.float32))
+        terrain_found = jnp.zeros((N,)).at[w].max((foot & on_terrain).astype(jnp.float32))
         selfc = valid & robot[g0] & robot[g1] & (jnp.abs(normal) > env.SELF_FORCE)
         hit = jnp.zeros((N,)).at[w].max(selfc.astype(jnp.float32))
-        tc = valid & floor & (term[g0] | term[g1]) & (jnp.abs(normal) > env.CONTACT_FORCE)
+        tc = valid & is_ground & (term[g0] | term[g1]) & (jnp.abs(normal) > env.CONTACT_FORCE)
         touch = jnp.zeros((N,)).at[w].max(tc.astype(jnp.float32)) > 0
-        return found, hit, touch
+        return found, hit, touch, terrain_found
 
     def physics(self, world: World, data, target):
         """4 substeps with the actuator's control recomputed before each; the feet's contact and the termination contact after the last
@@ -422,12 +443,12 @@ class Sim:
         def sub(carry, _):
             d, hits, overflow = carry
             d = step(mx, d, env.actuator_ctrl(d.qpos[:, self.qa], d.qvel[:, self.va], target, world.act))
-            found, hit, touch = self.contact_stats(d)
+            found, hit, touch, terrain_found = self.contact_stats(d)
             overflow = jnp.bitwise_or(overflow, jnp.bitwise_or.reduce(d._impl.overflow))
-            return (d, hits + hit, overflow), (found, touch)
+            return (d, hits + hit, overflow), (found, touch, terrain_found)
 
-        (data, hits, overflow), (found, touch) = jax.lax.scan(sub, (data, jnp.zeros((self.N,)), jnp.zeros((), jnp.int32)), None, length=env.DECIMATION)
-        return data, found[-1], hits, touch[-1], overflow
+        (data, hits, overflow), (found, touch, terrain_found) = jax.lax.scan(sub, (data, jnp.zeros((self.N,)), jnp.zeros((), jnp.int32)), None, length=env.DECIMATION)
+        return data, found[-1], hits, touch[-1], overflow, terrain_found[-1]
 
     # ------------------------------------------------------------------ one policy step
     def step(self, s: State, action, clean=None):
@@ -435,7 +456,7 @@ class Sim:
         key, k_reset, k_cmd, k_obs, k_push, k_push_at = jax.random.split(s.key, 6)
         a = action.astype(jnp.float32)
         target = env.joint_target(a, s.world.bias)
-        data, contact, hits, touch, overflow = self.physics(s.world, s.data, target)
+        data, contact, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
         S0, S1 = unflatten(s.data.qpos, s.data.qvel), unflatten(data.qpos, data.qvel)
         t = s.t + 1
         v = self.view_state(S1)
@@ -457,7 +478,7 @@ class Sim:
                  "overflow_ccd": ((overflow & 16) != 0).astype(jnp.float32),
                  "term_geom": (((v.clearance.min(-1) < 0) == terminated) | diverged | ~s.was_up).mean(),  # imagination's geometric termination agrees
                  "down_done": (fin * s.down).sum(), "down_up": (fin * s.down * was_up1).sum(), "up_frac": was_up1.mean(),
-                 "self_hits": hits.mean(), "foot_contact": contact.mean()}  # fmt: skip
+                 "self_hits": hits.mean(), "foot_contact": contact.mean(), "terrain_contact": terrain_contact.mean()}  # fmt: skip
         s1 = s._replace(data=data, a_last=a, a_ode=a if clean is None else clean.astype(jnp.float32), t=t, was_up=was_up1, ep_sums=ep_sums)
         s1 = self._reset(s1, done, k_reset)
         cmd = env.tick(s1.cmd, k_cmd)
