@@ -123,6 +123,7 @@ class Config:
     # policy
     horizon: int = 48  # imagined steps per rollout (~1 s)
     pi_batch: int = 2048  # imagined rollouts per update
+    pi_micro: int = 1  # gradient-accumulation microbatches; 4 bounds activations to B/4 without changing the update batch
     pi_updates: int = 2  # policy updates per iteration
     pi_lr: float = 3e-4
     pi_clip: float = 1.0  # gradient-norm clip
@@ -351,8 +352,9 @@ class RoboRigoRL:
         soft = late * (1 - env.soft_up(v.height, R))
         return hard + soft - jax.lax.stop_gradient(soft)
 
-    def imagine(self, pi, wm, wm_b, obs_norm, start, keys, amp_st=None, critic_st=None, amp_up_st=None):
-        c, B, sim = self.cfg, self.B_im, self.sim
+    def imagine(self, pi, wm, wm_b, obs_norm, start, keys, amp_st=None, critic_st=None, amp_up_st=None, sample_w=None):
+        c, sim = self.cfg, self.sim
+        B = start["s_qpos"].shape[0]  # the live batch: a microbatch under gradient accumulation, else B_im
         bf16 = c.mm_bf16 in ("imag", "all")
         S0 = unflatten(start["s_qpos"], start["s_qvel"])
         xi, bias = start["xi"], start["bias"]
@@ -364,6 +366,11 @@ class RoboRigoRL:
             win0 = jnp.concatenate((hf, f0[:, None]), 1)
             ramp = amp_st["ramp"]
         zeros = jnp.zeros((B,))
+        # Optional per-rollout weights, used by the gradient-accumulation microbatches to exclude padded rows.
+        wsum = 1.0 if sample_w is None else jnp.maximum(sample_w.sum(), 1.0)
+
+        def wmean(x):
+            return x.mean() if sample_w is None else (x * sample_w).sum() / wsum
 
         def step(carry, k):
             S, a_last, a_ode, hist, cmd, c_obs, t, up = carry
@@ -423,17 +430,17 @@ class RoboRigoRL:
         alive_before = jnp.concatenate((jnp.ones_like(alive[:1]), alive[:-1]), 0)
         disc = c.gamma ** jnp.arange(c.horizon, dtype=jnp.float32)[:, None]
         G = (disc * alive_before * r).sum(0)
-        aux = {"G": G.mean(), "r": (alive_before * r).sum(0).mean() / c.horizon, "surv": alive[-1].mean(), "rec_im": rec.mean()}
+        aux = {"G": wmean(G), "r": wmean((alive_before * r).sum(0)) / c.horizon, "surv": wmean(alive[-1]), "rec_im": wmean(rec)}
         if use_critic:
             v0 = sim.view_state(S0)
             cin0 = self.critic_in(S0, v0.height, start["a_last"], start["c_obs"], xi, start["was_up"] > 0, start["t"])
             v_end = critic.value(critic_st, cins[-1])
             G = G + c.gamma**c.horizon * alive[-1] * v_end
-            aux["v_end"] = v_end.mean()
+            aux["v_end"] = wmean(v_end)
             aux["traj"] = jax.lax.stop_gradient((jnp.concatenate((cin0[None], cins), 0), r, d))
         if use_amp:
-            aux["r_amp"] = (alive_before * r_amp).sum(0).mean() / c.horizon
-        return -G.mean(), aux
+            aux["r_amp"] = wmean((alive_before * r_amp).sum(0)) / c.horizon
+        return -wmean(G), aux
 
     # ------------------------------------------------------------------ hybrid PPO
     def ppo_batch(self, carry):
@@ -507,9 +514,44 @@ class RoboRigoRL:
 
     def policy_update(self, carry, start, key, ppo_b=None):
         c = self.cfg
-        (_, aux), grads = jax.value_and_grad(self.imagine, has_aux=True)(carry["pi"], carry["wm"], carry["wm_b"], carry["obs_norm"], start,
-                                                                         jax.random.split(key, c.horizon), carry.get("amp"), carry.get("critic"),
-                                                                         carry.get("amp_up"))  # fmt: skip
+        micro = min(c.pi_micro, self.B_im)
+        if micro == 1:
+            (_, aux), grads = jax.value_and_grad(self.imagine, has_aux=True)(carry["pi"], carry["wm"], carry["wm_b"], carry["obs_norm"], start,
+                                                                             jax.random.split(key, c.horizon), carry.get("amp"), carry.get("critic"),
+                                                                             carry.get("amp_up"))  # fmt: skip
+        else:
+            # Sequential microbatches recover the full-B_im BPTT gradient. The final microbatch is edge-padded
+            # only to make equal static shapes; its gradients and metrics are weighted back to the valid count.
+            # PPO scaling, clipping, the optimizer step and critic fitting happen once below.
+            B = self.B_im
+            mb = (B + micro - 1) // micro
+            pad = micro * mb - B
+            counts = jnp.full((micro,), mb, jnp.float32).at[-1].set(B - (micro - 1) * mb)
+
+            def split(x):
+                if x.ndim == 0 or x.shape[0] != B:  # command scale and other batch-invariant fields
+                    return jnp.broadcast_to(x, (micro, *x.shape))
+                x = jnp.pad(x, ((0, pad),) + ((0, 0),) * (x.ndim - 1), mode="edge")
+                return x.reshape((micro, mb, *x.shape[1:]))
+            starts = jax.tree.map(split, start)
+            valid = (jnp.arange(micro * mb) < B).astype(jnp.float32).reshape(micro, mb)
+            keys = jax.random.split(key, micro * c.horizon).reshape(micro, c.horizon, 2)
+
+            def one(_, xs):
+                st, k, w = xs
+                (_, aux), g = jax.value_and_grad(self.imagine, has_aux=True)(carry["pi"], carry["wm"], carry["wm_b"], carry["obs_norm"], st,
+                                                                            k, carry.get("amp"), carry.get("critic"), carry.get("amp_up"), w)
+                return 0, (g, aux.pop("traj", None), aux)
+
+            _, (gs, trajs, aux) = jax.lax.scan(one, 0, (starts, keys, valid))
+            weights = counts / B
+            grads = jax.tree.map(lambda g: jnp.tensordot(weights, g, axes=1), gs)
+            aux = jax.tree.map(lambda x: jnp.tensordot(weights, x, axes=1), aux)
+            if self.use_critic:
+                def merge_time(x):
+                    x = jnp.swapaxes(x, 0, 1).reshape((x.shape[1], micro * mb, *x.shape[3:]))
+                    return x[:, :B]
+                aux["traj"] = jax.tree.map(merge_time, trajs)
         if ppo_b is not None:  # g = g_bptt + ppo_w |g_bptt| / |g_ppo| g_ppo
             # the PPO gradient of each half of the PPO envs (even / odd), their mean the batch's: the cosine of the halves measures the
             # PPO gradient's signal against its noise, its cosine with the BPTT gradient whether the two point the same way
