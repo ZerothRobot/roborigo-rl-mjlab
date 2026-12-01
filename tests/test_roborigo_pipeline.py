@@ -137,6 +137,10 @@ def test_world_model_inverse_updates_and_actor_reward_gradient(sim):
     xi = jnp.zeros((n, env.DYNAMICS_CONTEXT_DIM))
     target = env.joint_target(a0, bias)
     x = nets.wm_inputs(S0, S0[0][:, 2], v0.soles, target, xi)
+    from roborigo_rl_jax.terrain import TERRAIN_FEATURE_DIM
+    x_terrain = nets.wm_inputs(S0, S0[0][:, 2], v0.soles, target, xi, jnp.zeros((n, TERRAIN_FEATURE_DIM)))
+    assert x_terrain.shape[-1] == x.shape[-1] + TERRAIN_FEATURE_DIM
+    assert env.OBS_DIM == 288  # privileged features never change the deployed actor contract
     y = nets.wm_targets(S0, S1, env.DT)
 
     # The target/integrator pair must reconstruct the actual next state; a finite gradient alone cannot establish this.
@@ -195,3 +199,34 @@ def test_critic_completes_an_update():
     st2, loss = critic.fit(st, x, r, d, jax.random.PRNGKey(12), 0.99, 0.95, 3e-4, epochs=1, minibatches=2)
     assert np.isfinite(loss) and finite_tree(st2["net"])
     assert tree_norm(jax.tree.map(lambda a, b: a - b, st["net"], st2["net"])) > 0
+
+
+def test_full_checkpoint_expands_only_privileged_inputs(tmp_path):
+    from roborigo_rl_jax.terrain import TERRAIN_FEATURE_DIM
+    from roborigo_rl_jax.train import load_full, save_full
+
+    privileged_dim = 2 + TERRAIN_FEATURE_DIM
+
+    old = {
+        "pi": [{"w": jnp.ones((2, 3))}],
+        "wm": {"net": [{"w": jnp.ones((2, 4))}]},
+        "wm_b": {"in_norm": {"mean": jnp.zeros(2), "var": jnp.ones(2)}},
+        "critic": {"net": [{"w": jnp.ones((2, 5))}], "norm": {"mean": jnp.zeros(2), "var": jnp.ones(2)}},
+    }
+    new = {
+        "pi": [{"w": jnp.zeros((2, 3))}],
+        "wm": {"net": [{"w": jnp.zeros((privileged_dim, 4))}]},
+        "wm_b": {"in_norm": {"mean": jnp.zeros(privileged_dim), "var": jnp.zeros(privileged_dim)}},
+        "critic": {"net": [{"w": jnp.zeros((privileged_dim, 5))}], "norm": {"mean": jnp.zeros(privileged_dim), "var": jnp.zeros(privileged_dim)}},
+    }
+    path = tmp_path / "old.npz"
+    save_full(str(path.with_suffix("")), old)
+    got = load_full(new, str(path), expanded_dim=TERRAIN_FEATURE_DIM)
+    np.testing.assert_array_equal(np.asarray(got["pi"][0]["w"]), np.asarray(old["pi"][0]["w"]))
+    np.testing.assert_array_equal(np.asarray(got["wm"]["net"][0]["w"])[:2], np.asarray(old["wm"]["net"][0]["w"]))
+    assert np.all(np.asarray(got["wm"]["net"][0]["w"])[2:] == 0)
+    assert np.all(np.asarray(got["wm_b"]["in_norm"]["mean"]) == 0)
+    assert np.all(np.asarray(got["wm_b"]["in_norm"]["var"]) == 1)
+    np.testing.assert_array_equal(np.asarray(got["critic"]["net"][0]["w"])[:2], np.asarray(old["critic"]["net"][0]["w"]))
+    assert np.all(np.asarray(got["critic"]["net"][0]["w"])[2:] == 0)
+    assert np.all(np.asarray(got["critic"]["norm"]["var"]) == 1)

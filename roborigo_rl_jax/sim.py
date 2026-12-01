@@ -26,7 +26,7 @@ from mujoco import mjx
 from . import amp, env, resets
 from .kin import Kinematics
 from .rot import axis_angle_to_mat, mm3, mv3, quat_to_mat, tr3
-from .terrain import TERRAIN_TYPES, TerrainCourse, clearance_target
+from .terrain import BASE_GRID, FOOT_CENTER, FOOT_GRID, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
 
 XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
@@ -208,6 +208,7 @@ class View(NamedTuple):
     reward_soles: jax.Array  # (N, k) sole heights above the local support surface
     reward_clearance: jax.Array  # (N, k) termination-collider heights above the local support surface
     swing_target: jax.Array  # (N, 2) base clearance plus the positive local rise ahead of each foot
+    terrain: jax.Array  # (..., TERRAIN_FEATURE_DIM) privileged world-model/critic height scan; never an actor input
 
 
 def unflatten(qpos, qvel):
@@ -243,6 +244,7 @@ class Sim:
         self.naconmax, self.naccdmax = contact_budget(num_envs, nconmax, nccdmax)
         self.reset_floor, self.prob_shove, self.push = reset_floor, prob_shove, push
         self.course = TerrainCourse() if terrain else None
+        self.terrain_dim = TERRAIN_FEATURE_DIM if self.course is not None else 0
         self.m = m = build_scene(course=self.course)
         self.terrain_specs = self.course.geoms if self.course is not None else []
         assert m.nu == env.J and m.nq == 7 + env.J
@@ -334,7 +336,25 @@ class Sim:
         ahead = jnp.maximum(jnp.maximum(near, middle), far)
         return foot_z - reference, clearance_target(reference, ahead, base=env.FOOT_CLEARANCE)
 
-    def view_state(self, S, terrain_origin=None) -> View:
+    def terrain_features(self, p, R, foot_p, foot_R, terrain_origin):
+        """Privileged base/sole geometry: base clearance, a dense base scan, and each sole's centre clearance and local shape."""
+        def yaw2(A):
+            yaw = jnp.arctan2(A[..., 1, 0], A[..., 0, 0])
+            c, s = jnp.cos(yaw), jnp.sin(yaw)
+            return jnp.stack((c, -s, s, c), axis=-1).reshape(*yaw.shape, 2, 2)
+
+        base = self.support_height(p[..., :2], terrain_origin)
+        base_points = p[..., :2][..., None, :] + jnp.einsum("...ij,gj->...gi", yaw2(R), BASE_GRID)
+        base_scan = jnp.clip(self.support_height(base_points, terrain_origin[..., None, :]) - base[..., None], -.3, .3)
+
+        foot_points = foot_p[..., :2][..., None, :] + jnp.einsum("...ij,gj->...gi", yaw2(foot_R), FOOT_GRID)
+        foot_h = self.support_height(foot_points, terrain_origin[..., None, None, :])
+        centre_h = foot_h[..., FOOT_CENTER]
+        foot_clearance = foot_p[..., 2] - centre_h
+        sole_shape = jnp.clip(foot_h - centre_h[..., None], -.3, .3).reshape(*foot_h.shape[:-2], -1)
+        return jnp.concatenate(((p[..., 2] - base)[..., None], base_scan, foot_clearance, sole_shape), -1)
+
+    def view_state(self, S, terrain_origin=None, with_terrain=False) -> View:
         p, R, v, w, q, qd = S
         P, Rs, V, W = self.kin.forward_vel(p, R, v, w, q, qd)
         foot_v = V[..., 1:3, :] + jnp.cross(W[..., 1:3, :], mv3(Rs[..., 1:3, :, :], self.site_off))
@@ -361,7 +381,11 @@ class Sim:
         else:
             foot_h, swing_target = self.swing_geometry(p[..., :2], foot_xy, foot_z, foot_v, terrain_origin)
         kin = env.Kin(Rs[..., 0, :, :], V[..., 0, :], W[..., 0, :], foot_v, foot_h, base_h)
-        return View(kin, p[..., 2], soles, clearance, reward_soles, reward_clearance, swing_target)
+        if with_terrain and terrain_origin is not None and self.terrain_dim:
+            terrain = self.terrain_features(p, R, P[..., 1:3, :], Rs[..., 1:3, :, :], terrain_origin)
+        else:
+            terrain = jnp.zeros((*p.shape[:-1], self.terrain_dim), jnp.float32)
+        return View(kin, p[..., 2], soles, clearance, reward_soles, reward_clearance, swing_target, terrain)
 
     def soft_contact(self, soles):
         """(N, 2) soft foot-ground contact of the imagined states: the lowest sole point of each foot near the floor."""

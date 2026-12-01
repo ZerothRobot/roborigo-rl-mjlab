@@ -38,7 +38,7 @@ import numpy as np
 from . import amp, critic, env, nets, optim
 from . import buffer as rb
 from .sim import Sim, unflatten
-from .terrain import TERRAIN_TYPES
+from .terrain import TERRAIN_FEATURE_DIM, TERRAIN_TYPES
 
 # error floors of the world-model loss for the state's position, rotation, velocity and angular velocity (then q: 3e-3, qd: 5e-2)
 ERR_FLOOR = ((3, 3e-3), (3, 5e-3), (3, 2e-2), (3, 5e-2))
@@ -199,7 +199,8 @@ class RoboRigoRL:
         rec_t = jax.eval_shape(lambda s: self.record(s, *self.sim.step(s, jnp.zeros((c.num_envs, J))), jnp.zeros((c.num_envs, J)), jnp.zeros((c.num_envs, J)))[0], e)
         rec_t = rb.flatten({**rec_t, "ok": jax.ShapeDtypeStruct((c.num_envs,), jnp.float32)})
         self.xi_dim = rec_t["xi"].shape[-1]
-        self.wm_in = (13 + 2 * self.JS) + self.n_soles + J + self.xi_dim
+        self.terrain_dim = TERRAIN_FEATURE_DIM if c.terrain else 0
+        self.wm_in = (13 + 2 * self.JS) + self.n_soles + J + self.xi_dim + self.terrain_dim
         pi = nets.pi_init(ks[1], env.OBS_DIM, J)
         wm, wm_b = nets.wm_init(ks[2], self.wm_in, 12 + 2 * self.JS, widths(c.wm_hidden))
         self.pi_mask = jax.tree.map(lambda _: False, pi)
@@ -216,7 +217,7 @@ class RoboRigoRL:
             if self.getup:
                 carry["amp_up"] = amp.init(jax.random.fold_in(ks[3], 13), c.amp_frames)
         if self.use_critic:
-            self.critic_dim = 13 + 2 * self.JS + 3 + J + self.xi_dim + 2
+            self.critic_dim = 13 + 2 * self.JS + 3 + J + self.xi_dim + 2 + self.terrain_dim
             carry["critic"] = critic.init(jax.random.fold_in(ks[3], 11), self.critic_dim, widths(c.critic_hidden))
         strong = lambda x: jnp.asarray(x, dtype=x.dtype) if isinstance(x, jax.Array) and x.weak_type else x  # noqa: E731
         return jax.tree.map(strong, carry)
@@ -251,10 +252,10 @@ class RoboRigoRL:
     def ingest(self, carry, flat):
         rec = rb.nest(flat)
         S0, S1 = unflatten(rec["s_qpos"], rec["s_qvel"]), unflatten(rec["s1_qpos"], rec["s1_qvel"])
-        v0 = self.sim.view_state(S0)
+        v0 = self.sim.view_state(S0, rec["terrain_origin"], with_terrain=True)
         wb, ok = carry["wm_b"], rec["ok"] > 0
         upd = lambda st, x: nets.rn_update(st, x, weights=ok)  # noqa: E731
-        wm_b = {"in_norm": upd(wb["in_norm"], nets.wm_inputs(S0, v0.height, v0.soles, rec["target"], rec["xi"])),
+        wm_b = {"in_norm": upd(wb["in_norm"], nets.wm_inputs(S0, v0.height, v0.soles, rec["target"], rec["xi"], v0.terrain)),
                 "out_norm": upd(wb["out_norm"], nets.wm_targets(S0, S1, env.DT)), "inc_norm": upd(wb["inc_norm"], nets.increments(S0, S1))}  # fmt: skip
         return {**carry, "buf": rb.add(carry["buf"], flat), "wm_b": wm_b, "obs_norm": upd(carry["obs_norm"], rec["obs"]),
                 "env_steps": carry["env_steps"] + self.cfg.num_envs}  # fmt: skip
@@ -273,18 +274,18 @@ class RoboRigoRL:
         return self.ingest({**carry, "env": s1}, flat), stats
 
     # ------------------------------------------------------------------ world model (as XSoma's)
-    def wm_rollout(self, wm, wm_b, S, targets, xis, unroll=True):
+    def wm_rollout(self, wm, wm_b, S, targets, xis, terrain_origins, unroll=True):
         def step(S, x):
-            tgt, xi = x
-            v = self.sim.view_state(S)
-            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, tgt, xi, env.DT, out_bf16=self.cfg.mm_bf16 == "all")
+            tgt, xi, origin = x
+            v = self.sim.view_state(S, origin, with_terrain=True)
+            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, tgt, xi, env.DT, terrain=v.terrain, out_bf16=self.cfg.mm_bf16 == "all")
             return S1, S1
 
-        _, Ss = jax.lax.scan(step, S, (jnp.swapaxes(targets, 0, 1), jnp.swapaxes(xis, 0, 1)), unroll=unroll)
+        _, Ss = jax.lax.scan(step, S, (jnp.swapaxes(targets, 0, 1), jnp.swapaxes(xis, 0, 1), jnp.swapaxes(terrain_origins, 0, 1)), unroll=unroll)
         return tuple(jnp.swapaxes(P, 0, 1) for P in Ss)
 
     def wm_loss(self, wm, wm_b, w):
-        S_hat = self.wm_rollout(wm, wm_b, unflatten(w["s_qpos"][:, 0], w["s_qvel"][:, 0]), w["target"], w["xi"])
+        S_hat = self.wm_rollout(wm, wm_b, unflatten(w["s_qpos"][:, 0], w["s_qvel"][:, 0]), w["target"], w["xi"], w["terrain_origin"])
         S_true = unflatten(w["s1_qpos"], w["s1_qvel"])
         std = jnp.maximum(nets.rn_std(wm_b["inc_norm"], 1e-4), self.err_floor)
         e = ((nets.state_error(S_hat, S_true) / std) ** 2).mean(-1)
@@ -303,7 +304,7 @@ class RoboRigoRL:
         """Open-loop check on real windows: pelvis height error after 8 and K steps, and the termination rate of the simulator against the
         rate of the model's states with a termination collider below the floor."""
         w = rb.sample_windows(carry["buf"], key, B, K)
-        S_hat = self.wm_rollout(carry["wm"], carry["wm_b"], unflatten(w["s_qpos"][:, 0], w["s_qvel"][:, 0]), w["target"], w["xi"], unroll=2)
+        S_hat = self.wm_rollout(carry["wm"], carry["wm_b"], unflatten(w["s_qpos"][:, 0], w["s_qvel"][:, 0]), w["target"], w["xi"], w["terrain_origin"], unroll=2)
         S_true = unflatten(w["s1_qpos"], w["s1_qvel"])
         herr = jnp.abs(S_hat[0][..., 2] - S_true[0][..., 2])
         m = w["mask"]
@@ -334,12 +335,12 @@ class RoboRigoRL:
         start["c_obs"] = jnp.where(fresh[:, None], c_new, start["c_obs"])
         return start
 
-    def critic_in(self, S, h, a_last, c_obs, xi, up, t):
-        """The critic's input: the invariant state, command, last action, context, whether the robot has been up and the share of its time
-        to rise that is left (0 once it has been up)."""
+    def critic_in(self, S, h, a_last, c_obs, xi, up, t, terrain=None):
+        """Privileged state, command, recovery context, and optional terrain; the actor never receives the latter."""
         upf = up.astype(jnp.float32)
         left = jnp.clip(1 - t.astype(jnp.float32) / env.GETUP_STEPS, 0.0, 1.0) * (1 - upf)
-        return jnp.concatenate((nets.invariant_features(S, h), c_obs, a_last, xi, upf[:, None], left[:, None]), -1)
+        parts = (nets.invariant_features(S, h), c_obs, a_last, xi, upf[:, None], left[:, None])
+        return jnp.concatenate(parts + (() if terrain is None else (terrain,)), -1)
 
     def termination(self, clearance):
         """XSoma's imagined termination of a robot that has been up: the exact event (a termination collider below the floor), with the
@@ -380,9 +381,9 @@ class RoboRigoRL:
             S, a_last, a_ode, hist, cmd, c_obs, t, up = carry
             k_o, k_c = jax.random.split(k)
             a = self.act(pi, obs_norm, hist, a_ode, out_bf16=bf16)
-            v = sim.view_state(S)
-            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, env.joint_target(a, bias), xi, env.DT, out_bf16=bf16)
-            v1 = sim.view_state(S1, start["terrain_origin"])
+            v = sim.view_state(S, start["terrain_origin"], with_terrain=True)
+            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, env.joint_target(a, bias), xi, env.DT, terrain=v.terrain, out_bf16=bf16)
+            v1 = sim.view_state(S1, start["terrain_origin"], with_terrain=True)
             t1 = t + 1
             up1 = up | env.is_up(v1.kin.base_h, S1[1])  # (up: whether the robot had been up before this step, as in the simulator)
             d = jnp.where(up, self.termination(v1.reward_clearance), self.termination_down(t1, v1.kin.base_h, S1[1]))
@@ -402,7 +403,7 @@ class RoboRigoRL:
             cmd1 = env.tick(cmd, k_c)
             c1 = env.command(cmd1, S1[1])
             hist1 = env.push_frame(hist, env.obs_frame(S1, a, c1, k_o))
-            cin1 = self.critic_in(S1, v1.height, a, c1, xi, up1, t1) if use_critic else zeros[:, None]
+            cin1 = self.critic_in(S1, v1.height, a, c1, xi, up1, t1, v1.terrain) if use_critic else zeros[:, None]
             return (S1, a, a, hist1, cmd1, c1, t1, up1), (r, d, frame1, gate, cin1, recovering.astype(jnp.float32))
 
         if c.imag_remat == "dots":
@@ -437,8 +438,8 @@ class RoboRigoRL:
         G = (disc * alive_before * r).sum(0)
         aux = {"G": wmean(G), "r": wmean((alive_before * r).sum(0)) / c.horizon, "surv": wmean(alive[-1]), "rec_im": wmean(rec)}
         if use_critic:
-            v0 = sim.view_state(S0)
-            cin0 = self.critic_in(S0, v0.height, start["a_last"], start["c_obs"], xi, start["was_up"] > 0, start["t"])
+            v0 = sim.view_state(S0, start["terrain_origin"], with_terrain=True)
+            cin0 = self.critic_in(S0, v0.height, start["a_last"], start["c_obs"], xi, start["was_up"] > 0, start["t"], v0.terrain)
             v_end = critic.value(critic_st, cins[-1])
             G = G + c.gamma**c.horizon * alive[-1] * v_end
             aux["v_end"] = wmean(v_end)
@@ -486,8 +487,10 @@ class RoboRigoRL:
             r = (1 - c.amp_lerp) * r + c.amp_lerp * env.DT * styled if c.amp_lerp > 0 else r + c.amp_w * env.DT * styled
         st = slice(F - 1, T)  # the L + 1 states s_0 .. s_L
         S = unflatten(flat(w["s_qpos"][st]), flat(w["s_qvel"][st]))
-        cin = self.critic_in(S, sim.view_state(S).height, flat(w["a_last"][st]), flat(w["c_obs"][st]), flat(w["xi"][st]),
-                             flat(w["was_up"][st]) > 0, flat(w["t"][st]))  # fmt: skip
+        origins = flat(w["terrain_origin"][st])
+        view = sim.view_state(S, origins, with_terrain=True)
+        cin = self.critic_in(S, view.height, flat(w["a_last"][st]), flat(w["c_obs"][st]), flat(w["xi"][st]),
+                             flat(w["was_up"][st]) > 0, flat(w["t"][st]), view.terrain)  # fmt: skip
         V = critic.value(carry["critic"], cin).reshape(L + 1, n)
         done, term = w["done"][tr], w["term"][tr]
         trunc = done * (1 - term)  # a timeout: bootstrap with the value of the last state, s_k's (the state after it is not stored)
@@ -697,12 +700,26 @@ def save_full(path, carry):
     os.replace(path + ".tmp.npz", path + ".npz")
 
 
-def load_full(carry, path):
+def load_full(carry, path, expanded_dim=0):
     part = {k: carry[k] for k in FULL_KEYS if k in carry}
-    leaves, tdef = jax.tree.flatten(part)
+    pairs, tdef = jax.tree_util.tree_flatten_with_path(part)
     z = np.load(path)
-    assert len(z.files) == len(leaves), f"{path} holds {len(z.files)} arrays, this run's state has {len(leaves)}: different options?"
-    return {**carry, **jax.tree.unflatten(tdef, [jnp.asarray(z[f"{i:05d}"], dtype=x.dtype).reshape(x.shape) for i, x in enumerate(leaves)])}
+    assert len(z.files) == len(pairs), f"{path} holds {len(z.files)} arrays, this run's state has {len(pairs)}: different options?"
+    restored = []
+    for i, ((key_path, x), name) in enumerate(zip(pairs, z.files)):
+        a = np.asarray(z[f"{i:05d}"], dtype=x.dtype)
+        if a.shape != x.shape and expanded_dim > 0 and a.ndim == x.ndim:
+            changed = [axis for axis, (old, new) in enumerate(zip(a.shape, x.shape)) if old != new]
+            if len(changed) == 1 and x.shape[changed[0]] - a.shape[changed[0]] == expanded_dim:
+                axis = changed[0]
+                pad = [(0, 0)] * a.ndim
+                pad[axis] = (0, expanded_dim)
+                is_var = any(getattr(entry, "key", None) == "var" for entry in key_path)
+                a = np.pad(a, pad, mode="constant", constant_values=1 if is_var else 0)
+        if a.shape != x.shape:
+            raise ValueError(f"{path}: incompatible array {key_path}: checkpoint {a.shape}, run {x.shape}")
+        restored.append(jnp.asarray(a, dtype=x.dtype))
+    return {**carry, **jax.tree.unflatten(tdef, restored)}
 
 
 def save_policy(path, carry, meta, ode=None):
@@ -740,14 +757,14 @@ def main(argv=None):
     xs = RoboRigoRL(cfg)
     carry = xs.init(jax.random.PRNGKey(cfg.seed))
     if cfg.load_checkpoint:
-        carry = load_full(carry, cfg.load_checkpoint)
+        carry = load_full(carry, cfg.load_checkpoint, expanded_dim=xs.terrain_dim)
         print(f"[roborigo-rl-jax] resumed full state from {cfg.load_checkpoint}", flush=True)
     if cfg.terrain:
-        # Only the real environment is new: retain every learned component and the full-speed command envelope.
+        # Keep the deployed actor unchanged; privileged models receive terrain and zero-padded input weights.
         carry = {**carry, "speed_scale": jnp.ones(3, jnp.float32), "terrain_level": jnp.zeros((), jnp.int32),
                  "terrain_scale": jnp.zeros((), jnp.float32)}
         carry["env"] = xs.sim.set_terrain(carry["env"], 0)
-    print(f"[roborigo-rl-jax] {cfg.num_envs} envs, world-model input {xs.wm_in}, actor input {env.OBS_DIM}, "
+    print(f"[roborigo-rl-jax] {cfg.num_envs} envs, world-model input {xs.wm_in}, critic input {getattr(xs, 'critic_dim', 0)}, actor input {env.OBS_DIM}, "
           f"buffer {sum(v.nbytes for v in jax.tree.leaves(carry['buf'])) / 2**30:.2f} GiB, "
           f"contacts {xs.sim.naconmax}, CCD {xs.sim.naccdmax}, device {jax.devices()[0]}", flush=True)  # fmt: skip
     t_c = time.time()

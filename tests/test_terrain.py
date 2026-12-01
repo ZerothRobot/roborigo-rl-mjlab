@@ -1,7 +1,7 @@
 import mujoco
 import numpy as np
 
-from roborigo_rl_jax.terrain import PEAK, TERRAIN_TYPES, TerrainCourse, clearance_target
+from roborigo_rl_jax.terrain import BASE_GRID, PEAK, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
 
 
 def test_static_course_contract():
@@ -78,6 +78,34 @@ def test_local_support_height_sampling():
     xy = jnp.broadcast_to(origins[None, :, None, :2], (1, 2, 4, 2))
     z = sim.support_height(xy, origins[None, :, None, :])
     assert z.shape == (1, 2, 4) and np.all(np.asarray(z) == 0)
+
+
+def test_privileged_base_scan_tracks_local_geometry():
+    import jax.numpy as jnp
+    from roborigo_rl_jax.sim import Sim
+
+    c = TerrainCourse()
+    sim = Sim.__new__(Sim)
+    sim.course = c
+    assert TERRAIN_FEATURE_DIM == 220
+    R = jnp.eye(3)
+    foot_R = jnp.broadcast_to(R, (2, 3, 3))
+    for kind, rising in (("stairs", False), ("stairs_inv", True)):
+        origin = c.origins[10, TERRAIN_TYPES.index(kind)]
+        edges = np.flatnonzero(np.diff(c.height_maps[10, TERRAIN_TYPES.index(kind), c.n // 2]) != 0)
+        assert edges.size
+        edge_x = (edges[edges.size // 2] + .5 - c.n // 2) * c.grid_step
+        feet = jnp.broadcast_to(jnp.asarray(origin + np.array([edge_x, 0, 0])), (2, 3))
+        scan = sim.terrain_features(jnp.asarray(origin), R, feet, foot_R, jnp.asarray(origin))
+        assert scan.shape == (TERRAIN_FEATURE_DIM,)
+        assert np.isclose(float(scan[0]), 0.0, atol=1e-6)
+        assert np.isclose(float(scan[1 + BASE_GRID.shape[0] // 2]), 0.0, atol=1e-6)
+        assert float(scan.max() if rising else scan.min()) != 0.0
+        assert float(jnp.max(jnp.abs(scan[-30:]))) > 0.0  # sole scans independently expose the riser under the feet
+    origin = c.origins[10, TERRAIN_TYPES.index("flat")]
+    feet = jnp.broadcast_to(jnp.asarray(origin), (2, 3))
+    scan = sim.terrain_features(jnp.asarray(origin), R, feet, foot_R, jnp.asarray(origin))
+    assert np.allclose(np.asarray(scan), 0.0)
 
 
 def test_mjlab_subterrain_edge_rule():

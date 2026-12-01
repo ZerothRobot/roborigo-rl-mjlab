@@ -14,6 +14,15 @@ TERRAIN_TYPES = (
     "stairs", "stairs_inv", "boxes", "rough", "slope", "slope_inv", "flat",
 )
 PEAK = dict(step_height=.10, box_height=.08, rough_height=.03, slope=.20)
+# Privileged world-model/critic geometry: mjlab's 0.1 m base scan plus TGI's 5 x 3 scan around each sole.
+BASE_SCAN_X = (-.8, .8, 17)
+BASE_SCAN_Y = (-.5, .5, 11)
+FOOT_SCAN_X = (-.1, .1, 5)
+FOOT_SCAN_Y = (-.04, .04, 3)
+BASE_GRID = jnp.stack([x.ravel() for x in jnp.meshgrid(jnp.linspace(*BASE_SCAN_X), jnp.linspace(*BASE_SCAN_Y), indexing="ij")], -1)
+FOOT_GRID = jnp.stack([x.ravel() for x in jnp.meshgrid(jnp.linspace(*FOOT_SCAN_X), jnp.linspace(*FOOT_SCAN_Y), indexing="ij")], -1)
+FOOT_CENTER = FOOT_GRID.shape[0] // 2
+TERRAIN_FEATURE_DIM = int(1 + BASE_GRID.shape[0] + 2 * (1 + FOOT_GRID.shape[0]))  # 220
 
 
 def clearance_target(current_height, ahead_height, base=.04):

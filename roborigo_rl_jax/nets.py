@@ -115,9 +115,10 @@ def wm_init(key, in_dim: int, out_dim: int, hidden):
     return {"net": layers}, {"in_norm": rn_init(in_dim), "out_norm": rn_init(out_dim), "inc_norm": rn_init(out_dim)}
 
 
-def wm_inputs(S, h, soles, tgt, xi):
-    """The network's input: the invariant state, the sole clearances, the PD error of the target (joint target minus q, of the actuated joints) and xi."""
-    return jnp.concatenate((invariant_features(S, h), soles, tgt - S[4][..., : tgt.shape[-1]], xi), -1)  # (the actuated joints come first in q)
+def wm_inputs(S, h, soles, tgt, xi, terrain=None):
+    """Invariant robot state, sole clearances, PD target error, context, and optional privileged terrain."""
+    parts = (invariant_features(S, h), soles, tgt - S[4][..., : tgt.shape[-1]], xi)
+    return jnp.concatenate(parts + (() if terrain is None else (terrain,)), -1)  # actuated joints come first in q
 
 
 def _drift(S, v1, w1, qd1, dt):
@@ -161,11 +162,11 @@ def wm_integrate(S, d, dt):
     return p + mv3(yaw_mat(R), dp + gp), mm3(R, so3_exp(dth + gth)), v1, w1, q + dq + gq, qd1
 
 
-def wm_step(params, bufs, S, h, soles, tgt, xi, dt, out_bf16=False):
+def wm_step(params, bufs, S, h, soles, tgt, xi, dt, terrain=None, out_bf16=False):
     """The next state after dt, from the state S, the pelvis height h over the floor, the sole clearances, the PD target tgt
     of the joints and the context xi. States are (p, R, v, w, q, qd) with p, v and w in the world frame. The network works on
     normalized inputs and outputs."""
-    y = mlp_apply(params["net"], rn_apply(bufs["in_norm"], wm_inputs(S, h, soles, tgt, xi)), jax.nn.silu, out_bf16=out_bf16)
+    y = mlp_apply(params["net"], rn_apply(bufs["in_norm"], wm_inputs(S, h, soles, tgt, xi, terrain)), jax.nn.silu, out_bf16=out_bf16)
     return wm_integrate(S, y * rn_std(bufs["out_norm"], 1e-4) + bufs["out_norm"]["mean"], dt)
 
 
