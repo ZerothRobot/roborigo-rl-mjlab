@@ -10,12 +10,9 @@ from __future__ import annotations
 import numpy as np
 
 TERRAIN_TYPES = (
-    "stairs", "stairs_inv", "boxes", "rough", "slope", "slope_inv",
-    "stones", "pit", "flat",
+    "stairs", "stairs_inv", "boxes", "rough", "slope", "slope_inv", "flat",
 )
-PEAK = dict(step_height=.125, box_height=.15, rough_height=.05,
-            slope=.275, stone_height=.025, hole_depth=1.5,
-            pit_depth=.2, gap_width=.2)
+PEAK = dict(step_height=.10, box_height=.08, rough_height=.03, slope=.20)
 
 
 class TerrainCourse:
@@ -27,6 +24,8 @@ class TerrainCourse:
         axis = np.linspace(-self.half, self.half, self.n)
         self.xx, self.yy = np.meshgrid(axis, axis, indexing="xy")
         self.origins = np.zeros((11, len(TERRAIN_TYPES), 3), np.float32)
+        # Top-surface maps used only by reward/upright semantics. They are not actor observations.
+        self.height_maps = np.zeros((11, len(TERRAIN_TYPES), self.n, self.n), np.float32)
         self.assets, self.geoms = [], []
         self.hfield_count = 0
         for level in range(11):
@@ -96,6 +95,12 @@ class TerrainCourse:
                 center_top = 0.0
             ch = self._rings(name, cx, cy, heights)
             self._box(f"{name}_center", cx, cy, ch, ch, center_top, -1.0)
+            step = (self.cell_size - 1.0) / (2 * n)
+            for k, top in enumerate(heights):
+                outer = self.half - k * step
+                inner = outer - step
+                self.height_maps[level, col, (r <= outer) & (r > inner)] = top
+            self.height_maps[level, col, r <= ch] = center_top
             return center_top
         if kind == "boxes":
             self._box(f"{name}_base", cx, cy, self.half, self.half, 0, -1.0)
@@ -107,11 +112,14 @@ class TerrainCourse:
                     if max(abs(px), abs(py)) <= .65:
                         continue
                     self._box(f"{name}_{iy}_{ix}", cx + px, cy + py, width / 2, width / 2, heights[iy, ix], 0)
+                    on_box = (np.abs(x - px) <= width / 2) & (np.abs(y - py) <= width / 2)
+                    self.height_maps[level, col, on_box] = heights[iy, ix]
             return 0.0
         if kind == "rough":
             # fpm's reference noise range is positive; keep a flat central reset pad.
             z = rng.uniform(0, PEAK["rough_height"] * d, x.shape)
             z = np.where(platform, 0, z)
+            self.height_maps[level, col] = z
             self._hfield(name, cx, cy, z)
             return 0.0
         if kind in ("slope", "slope_inv"):
@@ -122,39 +130,9 @@ class TerrainCourse:
             pf = PEAK["slope"] * d * self.half * ((self.half - .5) / self.half) ** 2
             raw = np.minimum(raw, pf)
             z = raw if kind == "slope" else pf - raw
+            self.height_maps[level, col] = z
             self._hfield(name, cx, cy, z)
             return float(pf) if kind == "slope" else 0.0
-        if kind == "stones":
-            self._box(f"{name}_center", cx, cy, .5, .5, 0, -1.0)
-            width, pitch = .3, .5
-            for iy in range(int(self.cell_size / pitch)):
-                for ix in range(int(self.cell_size / pitch)):
-                    px = -self.half + (ix + .5) * pitch
-                    py = -self.half + (iy + .5) * pitch
-                    if max(abs(px), abs(py)) < .75:
-                        continue
-                    top = rng.uniform(-PEAK["stone_height"] * d, PEAK["stone_height"] * d)
-                    self._box(f"{name}_{iy}_{ix}", cx + px, cy + py, width / 2, width / 2,
-                              top, -PEAK["hole_depth"] * d)
-            return 0.0
-        if kind == "pit":
-            self._box(f"{name}_center", cx, cy, .5, .5, 0, -1.0)
-            ground, gap, outer = .6, PEAK["gap_width"] * d, self.half
-            band = 0
-            while outer > .5 + 1e-6:
-                width = ground if band % 2 == 0 else gap
-                inner = max(.5, outer - width)
-                if band % 2 == 0:  # solid square ring; the following gap has no geometry
-                    self._box(f"{name}_t{band}", cx, cy + (outer + inner) / 2, outer, (outer - inner) / 2,
-                              0, -PEAK["pit_depth"] * d)
-                    self._box(f"{name}_b{band}", cx, cy - (outer + inner) / 2, outer, (outer - inner) / 2,
-                              0, -PEAK["pit_depth"] * d)
-                    self._box(f"{name}_r{band}", cx + (outer + inner) / 2, cy, (outer - inner) / 2, inner,
-                              0, -PEAK["pit_depth"] * d)
-                    self._box(f"{name}_l{band}", cx - (outer + inner) / 2, cy, (outer - inner) / 2, inner,
-                              0, -PEAK["pit_depth"] * d)
-                outer, band = inner, band + 1
-            return 0.0
         raise ValueError(kind)
 
     def xml(self):

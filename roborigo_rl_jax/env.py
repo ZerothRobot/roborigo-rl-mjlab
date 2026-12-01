@@ -82,8 +82,9 @@ _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.
 DEFAULT_Q = np.asarray([_DEFAULT.get(n, 0.0) for n in DOF], np.float32)
 DEFAULT_HEIGHT = 0.3617  # base_link height of the authoritative standing keyframe
 SOFT_LIMIT = 0.9  # soft joint limits: this share of each joint's range, around its middle
-# Zero-command standing reference: the measured DEFAULT_Q keyframe. Legs are held tighter than arms/waist.
+# Standing uses the measured keyframe tolerance; locomotion uses a looser mjlab-style variable-posture tolerance.
 POSTURE_STD = np.asarray([0.25 if _group(n) == "leg" else 0.45 for n in DOF], np.float32)
+POSTURE_WALK_STD = 1.5 * POSTURE_STD
 
 
 def joint_target(a, bias):
@@ -275,7 +276,7 @@ SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 WEIGHTS = {
     "track_lin": 1.5,  # narrow velocity kernel; locomotion only
     "track_ang": 1.0,  # narrow yaw-rate kernel plus body roll/pitch-rate rejection
-    "posture": 1.0,  # exp(-mean(((q - DEFAULT_Q) / POSTURE_STD)^2)), upright zero-command steps only
+    "posture": 1.0,  # upright standing and moving; walking uses looser per-joint tolerances
     "rise": -1.0,  # 2 (1 - clip(z / RISE_HEIGHT)) + 2 clip(1 - R_zz), only while down
     "body_ang_vel_xy": 0.5,  # exp(-|w_base,body xy|^2 / 3.14^2), off while down
     "termination": -200.0,
@@ -303,7 +304,8 @@ class Kin(NamedTuple):
     torso_v: jax.Array  # (N, 3) world linear velocity of the torso_link origin
     torso_w: jax.Array  # (N, 3) world angular velocity
     foot_v: jax.Array  # (N, 2, 3) world velocities of the left_foot / right_foot sites
-    foot_h: jax.Array  # (N, 2) lowest collision-sole point above the floor for each foot
+    foot_h: jax.Array  # (N, 2) lowest collision-sole point above the local support surface
+    base_h: jax.Array  # (N,) pelvis height above the local support surface
 
 
 def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, contact, collisions, q_soft):
@@ -320,20 +322,21 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     body_w = mv3(tr3(R1), w1)
     ang = jnp.exp(-(jnp.square(w1[:, 2] - cmd[:, 2]) * (3.14**2 / TRACK_ANG_STD**2) + jnp.sum(jnp.square(body_w[:, :2]), -1)) / 3.14**2)
     root_rot = jnp.exp(-jnp.sum(jnp.square(body_w[:, :2]), -1) / 3.14**2)
-    low = 1 - jnp.clip(S1[0][:, 2] / RISE_HEIGHT, 0.0, 1.0)
+    low = 1 - jnp.clip(kin.base_h / RISE_HEIGHT, 0.0, 1.0)
     tilt = jnp.clip(1 - R1[:, 2, 2], 0.0, 1.0)
     acc = (qd1 - S0[5]) / DT
     lim = jnp.sum(jnp.clip(q_soft[:, 0] - q1, 0.0, None) + jnp.clip(q1 - q_soft[:, 1], 0.0, None), -1)
     active = (jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2]) > 0.1).astype(jnp.float32)
-    moving_up = active * is_up(S1[0][:, 2], R1).astype(jnp.float32) * (1 - rec)
+    up = is_up(kin.base_h, R1).astype(jnp.float32) * (1 - rec)
+    moving_up = active * up
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * contact, -1) * moving_up
     shortfall = jnp.clip((FOOT_CLEARANCE - kin.foot_h) / FOOT_CLEARANCE, 0.0, 1.0)
     clearance = jnp.sum(shortfall * (1 - contact), -1) * moving_up
     flight = jnp.prod(1 - contact, axis=-1) * moving_up
     over_speed = jnp.clip((jnp.abs(qd1) - VELOCITY_LIMIT) / VELOCITY_LIMIT, 0.0, 4.0)
-    stand = (1 - active) * is_up(S1[0][:, 2], R1).astype(jnp.float32) * (1 - rec)
-    posture = jnp.exp(-jnp.mean(jnp.square((q1 - DEFAULT_Q) / POSTURE_STD), -1))
-    return {"posture": stand * posture, "track_lin": (1 - rec) * lin, "track_ang": (1 - rec) * ang, "rise": rec * (2.0 * low + 2.0 * tilt), "body_ang_vel_xy": (1 - rec) * root_rot,
+    std = jnp.where(active[:, None] > 0, POSTURE_WALK_STD, POSTURE_STD)
+    posture = jnp.exp(-jnp.mean(jnp.square((q1 - DEFAULT_Q) / std), -1))
+    return {"posture": up * posture, "track_lin": (1 - rec) * lin, "track_ang": (1 - rec) * ang, "rise": rec * (2.0 * low + 2.0 * tilt), "body_ang_vel_xy": (1 - rec) * root_rot,
             "termination": terminated, "joint_acc": jnp.sum(jnp.square(acc), -1), "joint_speed": (1 - rec) * jnp.sum(jnp.square(over_speed), -1),
             "joint_limits": lim, "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_clearance": clearance, "foot_flight": flight,
             "foot_slip": slip, "self_collision": collisions}  # fmt: skip

@@ -202,9 +202,11 @@ class Transition(NamedTuple):
 
 class View(NamedTuple):
     kin: env.Kin
-    height: jax.Array  # (N,) pelvis over the floor
-    soles: jax.Array  # (N, k) sole collider points over the floor (radius included)
-    clearance: jax.Array  # (N, k) termination collider points over the floor (radius included); negative when penetrating
+    height: jax.Array  # (N,) absolute pelvis height; world-model/critic input semantics stay unchanged
+    soles: jax.Array  # (N, k) absolute sole heights; world-model input semantics stay unchanged
+    clearance: jax.Array  # (N, k) absolute termination-collider heights
+    reward_soles: jax.Array  # (N, k) sole heights above the local support surface
+    reward_clearance: jax.Array  # (N, k) termination-collider heights above the local support surface
 
 
 def unflatten(qpos, qvel):
@@ -289,20 +291,52 @@ class Sim:
         self.axes = jax.tree.map(lambda _: None, self.mx).tree_replace({k: 0 for k in WORLD_FIELDS})
 
     # ------------------------------------------------------------------ geometry shared with imagination
-    def view_state(self, S) -> View:
+    def support_height(self, xy, terrain_origin):
+        """Bilinear static-course height under xy; flat worlds remain exactly zero.
+
+        terrain_origin may have one fewer leading axis than xy (one origin broadcast over collider points).
+        """
+        if self.course is None:
+            return jnp.zeros(xy.shape[:-1], jnp.float32)
+        c = self.course
+        level = jnp.clip(jnp.rint((terrain_origin[..., 1] + 5 * c.cell_size) / c.cell_size).astype(jnp.int32), 0, 10)
+        col = jnp.clip(jnp.rint(terrain_origin[..., 0] / c.cell_size + (len(TERRAIN_TYPES) - 1) / 2).astype(jnp.int32),
+                       0, len(TERRAIN_TYPES) - 1)
+        uv = jnp.clip((xy - terrain_origin[..., :2] + c.half) / c.grid_step, 0, c.n - 1)
+        lo = jnp.floor(uv).astype(jnp.int32)
+        hi = jnp.minimum(lo + 1, c.n - 1)
+        frac = uv - lo
+        maps = jnp.asarray(c.height_maps)
+
+        def at(iy, ix):
+            return maps[level, col, iy, ix]
+
+        z0 = at(lo[..., 1], lo[..., 0]) * (1 - frac[..., 0]) + at(lo[..., 1], hi[..., 0]) * frac[..., 0]
+        z1 = at(hi[..., 1], lo[..., 0]) * (1 - frac[..., 0]) + at(hi[..., 1], hi[..., 0]) * frac[..., 0]
+        return z0 * (1 - frac[..., 1]) + z1 * frac[..., 1]
+
+    def view_state(self, S, terrain_origin=None) -> View:
         p, R, v, w, q, qd = S
         P, Rs, V, W = self.kin.forward_vel(p, R, v, w, q, qd)
         foot_v = V[..., 1:3, :] + jnp.cross(W[..., 1:3, :], mv3(Rs[..., 1:3, :, :], self.site_off))
 
-        def clearance(local, frame, radius):
-            pts = P[..., frame, :] + mv3(Rs[..., frame, :, :], local)
-            return pts[..., 2] - radius
+        def points(local, frame):
+            return P[..., frame, :] + mv3(Rs[..., frame, :, :], local)
 
-        soles = clearance(self.sole_local, self.sole_frame, self.sole_radius)
+        sole_pts = points(self.sole_local, self.sole_frame)
+        coll_pts = points(self.coll_local, self.coll_frame)
+        soles = sole_pts[..., 2] - self.sole_radius
+        clearance = coll_pts[..., 2] - self.coll_radius
+        if terrain_origin is None:
+            base_h, reward_soles, reward_clearance = p[..., 2], soles, clearance
+        else:
+            base_h = p[..., 2] - self.support_height(p[..., :2], terrain_origin)
+            reward_soles = soles - self.support_height(sole_pts[..., :2], terrain_origin[..., None, :])
+            reward_clearance = clearance - self.support_height(coll_pts[..., :2], terrain_origin[..., None, :])
         n = self.foot_point_counts[0]
-        foot_h = jnp.stack([soles[..., :n].min(-1), soles[..., n:].min(-1)], -1)
-        return View(env.Kin(Rs[..., 0, :, :], V[..., 0, :], W[..., 0, :], foot_v, foot_h), p[..., 2],
-                    soles, clearance(self.coll_local, self.coll_frame, self.coll_radius))  # fmt: skip
+        foot_h = jnp.stack([reward_soles[..., :n].min(-1), reward_soles[..., n:].min(-1)], -1)
+        kin = env.Kin(Rs[..., 0, :, :], V[..., 0, :], W[..., 0, :], foot_v, foot_h, base_h)
+        return View(kin, p[..., 2], soles, clearance, reward_soles, reward_clearance)
 
     def soft_contact(self, soles):
         """(N, 2) soft foot-ground contact of the imagined states: the lowest sole point of each foot near the floor."""
@@ -385,7 +419,7 @@ class Sim:
             fvel = jnp.concatenate((v, mv3(tr3(quat_to_mat(quat)), w), fqd), -1)
             floor = jax.random.uniform(ku, (N,)) < self.reset_floor
             qpos, qvel = jnp.where(floor[:, None], fpos, qpos), jnp.where(floor[:, None], fvel, qvel)
-        was_up = env.is_up(qpos[:, 2], quat_to_mat(qpos[:, 3:7]))
+        was_up = env.is_up(qpos[:, 2] - origin[:, 2], quat_to_mat(qpos[:, 3:7]))
         if self.prob_shove > 0:
             shove = was_up & (jax.random.uniform(ks, (N,)) < self.prob_shove)
             kick = jnp.concatenate((jax.random.uniform(kk1, (N, 6), minval=-1.0, maxval=1.0) * jnp.asarray(env.SHOVE_ROOT),
@@ -473,9 +507,9 @@ class Sim:
         data, contact, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
         S0, S1 = unflatten(s.data.qpos, s.data.qvel), unflatten(data.qpos, data.qvel)
         t = s.t + 1
-        v = self.view_state(S1)
+        v = self.view_state(S1, s.terrain_origin)
         diverged = ~(jnp.isfinite(data.qpos).all(-1) & jnp.isfinite(data.qvel).all(-1)) | (jnp.abs(data.qvel) > DIVERGED).any(-1)
-        up1 = env.is_up(v.height, S1[1])
+        up1 = env.is_up(v.kin.base_h, S1[1])
         terminated = jnp.where(s.was_up, touch, (t >= env.GETUP_STEPS) & ~up1) | diverged
         was_up1 = s.was_up | up1
         terrain_edge = (terrain_edge_reached(data.qpos[:, :2], s.terrain_origin[:, :2], t, self.course.half)
@@ -507,7 +541,7 @@ class Sim:
                  "rew_sums": (fin[:, None] * ep_sums / episode_seconds[:, None]).sum(0), "diverged": diverged.sum().astype(jnp.float32),
                  "nacon": data._impl.nacon[0] / data._impl.contact__dist.shape[0],
                  "overflow_ccd": ((overflow & 16) != 0).astype(jnp.float32),
-                 "term_geom": (((v.clearance.min(-1) < 0) == terminated) | diverged | ~s.was_up).mean(),  # imagination's geometric termination agrees
+                 "term_geom": (((v.reward_clearance.min(-1) < 0) == terminated) | diverged | ~s.was_up).mean(),  # imagination's geometric termination agrees
                  "down_done": (fin * s.down).sum(), "down_up": (fin * s.down * was_up1).sum(), "up_frac": was_up1.mean(),
                  "self_hits": hits.mean(), "foot_contact": contact.mean(), "terrain_contact": terrain_contact.mean(),
                  "terrain_edge": (fin * edge_success).sum(), "terrain_promote": promoted.sum().astype(jnp.float32),
@@ -534,4 +568,4 @@ class Sim:
         obs = env.push_frame(s.obs, env.obs_frame(S2, s1.a_last, c_obs, k_obs), done)
         s2 = s1._replace(obs=obs, cmd=cmd, c_obs=c_obs, key=key)
         return s2, Transition(s.data.qpos, s.data.qvel, target, data.qpos, data.qvel, reward, terminated, timeout & ~terminated, diverged, parts,
-                              contact, v.clearance, stats)  # fmt: skip
+                              contact, v.reward_clearance, stats)  # fmt: skip

@@ -103,12 +103,16 @@ def test_rewards_and_amp_frame_shapes():
     cmd = env.command(env.sample_cmd(k, N), S[1])
     frame = env.obs_frame(S, jnp.zeros((N, env.J)), cmd, k)
     assert frame.shape == (N, env.FRAME_DIM)
-    kin = env.Kin(S[1], S[2], S[3], jnp.zeros((N, 2, 3)), jnp.zeros((N, 2)))
+    kin = env.Kin(S[1], S[2], S[3], jnp.zeros((N, 2, 3)), jnp.zeros((N, 2)), S[0][:, 2])
     terms = env.reward_terms(S, S, kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), cmd, jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)),
                              jnp.zeros(N), jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3))  # fmt: skip
     assert set(terms) == set(env.TERMS)
     assert all(v.shape == (N,) and bool(jnp.isfinite(v).all()) for v in terms.values())
     assert float(terms["rise"].max()) == 0.0  # up: no rise penalty
+    moving = env.reward_terms(S, S, kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), jnp.tile(jnp.asarray([.4, 0, 0]), (N, 1)),
+                              jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N),
+                              jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3))
+    np.testing.assert_allclose(np.asarray(moving["posture"]), 1.0, rtol=1e-6)  # variable posture remains active while walking
     amp.use_wrists(True)
     f = amp.frame(S, jnp.zeros((N, 4, 3)))
     assert f.shape == (N, amp.FRAME_DIM) == (N, 60)

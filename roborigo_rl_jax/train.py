@@ -240,7 +240,8 @@ class RoboRigoRL:
         cmd = {"vel": s.cmd.vel, "heading": s.cmd.heading, "is_heading": s.cmd.is_heading, "is_standing": s.cmd.is_standing, "time_left": s.cmd.time_left}
         rec = {"s_qpos": tr.qpos, "s_qvel": tr.qvel, "s1_qpos": tr.qpos1, "s1_qvel": tr.qvel1, "target": tr.target, "xi": self.sim.context(s),
                "bias": s.world.bias, "was_up": s.was_up, "obs": s.obs, "a_last": s.a_last, "a_ode": s.a_ode, "cmd": cmd, "c_obs": s.c_obs,
-               "t": s.t, "done": (tr.terminated | tr.truncated).astype(jnp.float32), "term": tr.terminated.astype(jnp.float32),
+               "t": s.t, "terrain_origin": s.terrain_origin,
+               "done": (tr.terminated | tr.truncated).astype(jnp.float32), "term": tr.terminated.astype(jnp.float32),
                "r": tr.reward}  # fmt: skip
         if self.ppo:  # the action taken, the mean it was drawn around, and the unweighted tracking term (the locomotion style's gate)
             i = env.TERMS.index("track_lin")
@@ -309,7 +310,7 @@ class RoboRigoRL:
         mean = lambda x, j: (x[:, j] * m[:, j]).sum() / jnp.maximum(m[:, j].sum(), 1)  # noqa: E731
         f_env = w["term"]
         f_env = f_env * w["was_up"]  # contact terminations only (a robot that has been up), as the model's geometric event
-        f_wm = (self.sim.view_state(S_hat).clearance.min(-1) < 0).astype(jnp.float32) * w["was_up"]
+        f_wm = (self.sim.view_state(S_hat, w["terrain_origin"]).reward_clearance.min(-1) < 0).astype(jnp.float32) * w["was_up"]
         return {"h_err8": mean(herr, 7), "h_errK": mean(herr, K - 1), "fall_env": (f_env * m).sum() / jnp.maximum(m.sum(), 1),
                 "fall_wm": (f_wm * m).sum() / jnp.maximum(m.sum(), 1)}  # fmt: skip
 
@@ -347,12 +348,12 @@ class RoboRigoRL:
         soft = jax.nn.sigmoid(-cmin / self.cfg.term_tau)
         return (cmin < 0).astype(jnp.float32) + soft - jax.lax.stop_gradient(soft)
 
-    def termination_down(self, t, v, R):
+    def termination_down(self, t, height, R):
         """XSoma's imagined termination of a robot that has not been up: out of time to rise (t after the step) and not up; the value is
         the exact event, the gradient that of a sigmoid of the margins to being up."""
         late = (t >= env.GETUP_STEPS).astype(jnp.float32)
-        hard = late * (1 - env.is_up(v.height, R).astype(jnp.float32))
-        soft = late * (1 - env.soft_up(v.height, R))
+        hard = late * (1 - env.is_up(height, R).astype(jnp.float32))
+        soft = late * (1 - env.soft_up(height, R))
         return hard + soft - jax.lax.stop_gradient(soft)
 
     def imagine(self, pi, wm, wm_b, obs_norm, start, keys, amp_st=None, critic_st=None, amp_up_st=None, sample_w=None):
@@ -381,12 +382,12 @@ class RoboRigoRL:
             a = self.act(pi, obs_norm, hist, a_ode, out_bf16=bf16)
             v = sim.view_state(S)
             S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, env.joint_target(a, bias), xi, env.DT, out_bf16=bf16)
-            v1 = sim.view_state(S1)
+            v1 = sim.view_state(S1, start["terrain_origin"])
             t1 = t + 1
-            up1 = up | env.is_up(v1.height, S1[1])  # (up: whether the robot had been up before this step, as in the simulator)
-            d = jnp.where(up, self.termination(v1.clearance), self.termination_down(t1, v1, S1[1]))
+            up1 = up | env.is_up(v1.kin.base_h, S1[1])  # (up: whether the robot had been up before this step, as in the simulator)
+            d = jnp.where(up, self.termination(v1.reward_clearance), self.termination_down(t1, v1.kin.base_h, S1[1]))
             recovering = ~up1
-            terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, sim.soft_contact(v1.soles), zeros, sim.q_soft)
+            terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, sim.soft_contact(v1.reward_soles), zeros, sim.q_soft)
             r = sum(env.weighted(terms).values())
             if use_amp:  # the gates of the two styles at this step: the locomotion one while up, the get-up one while not yet up
                 frame1 = amp.frame(S1, sim.key_positions(S1[0], S1[1], S1[4]))
@@ -464,7 +465,8 @@ class RoboRigoRL:
             idx = jnp.arange(L)[:, None] + jnp.arange(F)[None, :]  # the window of transition k: post-step frames k .. k + F - 1 of the rows
             wins = jnp.moveaxis(feats[idx], 2, 0).reshape(n * L, F, -1)  # (n, L) order
             score = lambda st: amp.style(st, amp.score(st["net"], st["norm"], wins), c.amp_style_scale).reshape(n, L).T  # noqa: E731
-            h1 = S1[0][..., 2].reshape(T - 1, n)[tr]
+            p1 = S1[0].reshape(T - 1, n, 3)
+            h1 = (p1[..., 2] - sim.support_height(p1[..., :2], w["terrain_origin"][: T - 1]))[tr]
             R1 = S1[1].reshape(T - 1, n, 3, 3)[tr]
             upf = ((w["was_up"][tr] > 0) | env.is_up(h1, R1)).astype(jnp.float32)
             cob = w["c_obs"][tr]
@@ -607,7 +609,8 @@ class RoboRigoRL:
             w = rb.sample_windows(carry["buf"], k_w, c.amp_batch, F, recent=c.amp_recent, envs=self.amp_envs)
             S = unflatten(w["s_qpos"], w["s_qvel"])
             feats = amp.frame(S, sim.key_positions(S[0], S[1], S[4]))
-            up = env.is_up(S[0][..., 2], S[1]).all(-1) & (w["was_up"] > 0).all(-1)
+            h = S[0][..., 2] - sim.support_height(S[0][..., :2], w["terrain_origin"])
+            up = env.is_up(h, S[1]).all(-1) & (w["was_up"] > 0).all(-1)
             cmd = w["c_obs"][:, -1]
             moving = jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2]) > 0.05
             ok = (w["mask"][:, -1] > 0) & up & moving
