@@ -151,6 +151,7 @@ class Config:
     ckpt_minutes: float = 2.0
     seed: int = 0
     log_dir: str = "runs/roborigo-rl-jax"
+    load_checkpoint: str = ""  # optional full-state .npz to resume from (same model/config shapes)
     jax_cache: str = "~/.cache/roborigo-rl-jax/jax"
     xla_flags: str = "--xla_gpu_enable_triton_gemm=false"
 
@@ -731,6 +732,9 @@ def main(argv=None):
         json.dump(dataclasses.asdict(cfg), f, indent=1)
     xs = RoboRigoRL(cfg)
     carry = xs.init(jax.random.PRNGKey(cfg.seed))
+    if cfg.load_checkpoint:
+        carry = load_full(carry, cfg.load_checkpoint)
+        print(f"[roborigo-rl-jax] resumed full state from {cfg.load_checkpoint}", flush=True)
     print(f"[roborigo-rl-jax] {cfg.num_envs} envs, world-model input {xs.wm_in}, actor input {env.OBS_DIM}, "
           f"buffer {sum(v.nbytes for v in jax.tree.leaves(carry['buf'])) / 2**30:.2f} GiB, "
           f"contacts {xs.sim.naconmax}, CCD {xs.sim.naccdmax}, device {jax.devices()[0]}", flush=True)  # fmt: skip

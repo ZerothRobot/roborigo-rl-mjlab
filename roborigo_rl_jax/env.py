@@ -82,6 +82,8 @@ _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.
 DEFAULT_Q = np.asarray([_DEFAULT.get(n, 0.0) for n in DOF], np.float32)
 DEFAULT_HEIGHT = 0.3617  # base_link height of the authoritative standing keyframe
 SOFT_LIMIT = 0.9  # soft joint limits: this share of each joint's range, around its middle
+# Zero-command standing reference: the measured DEFAULT_Q keyframe. Legs are held tighter than arms/waist.
+POSTURE_STD = np.asarray([0.25 if _group(n) == "leg" else 0.45 for n in DOF], np.float32)
 
 
 def joint_target(a, bias):
@@ -273,6 +275,7 @@ SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 WEIGHTS = {
     "track_lin": 1.5,  # narrow velocity kernel; locomotion only
     "track_ang": 1.0,  # narrow yaw-rate kernel plus body roll/pitch-rate rejection
+    "posture": 1.0,  # exp(-mean(((q - DEFAULT_Q) / POSTURE_STD)^2)), upright zero-command steps only
     "rise": -1.0,  # 2 (1 - clip(z / RISE_HEIGHT)) + 2 clip(1 - R_zz), only while down
     "body_ang_vel_xy": 0.5,  # exp(-|w_base,body xy|^2 / 3.14^2), off while down
     "termination": -200.0,
@@ -328,7 +331,9 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     clearance = jnp.sum(shortfall * (1 - contact), -1) * moving_up
     flight = jnp.prod(1 - contact, axis=-1) * moving_up
     over_speed = jnp.clip((jnp.abs(qd1) - VELOCITY_LIMIT) / VELOCITY_LIMIT, 0.0, 4.0)
-    return {"track_lin": (1 - rec) * lin, "track_ang": (1 - rec) * ang, "rise": rec * (2.0 * low + 2.0 * tilt), "body_ang_vel_xy": (1 - rec) * root_rot,
+    stand = (1 - active) * is_up(S1[0][:, 2], R1).astype(jnp.float32) * (1 - rec)
+    posture = jnp.exp(-jnp.mean(jnp.square((q1 - DEFAULT_Q) / POSTURE_STD), -1))
+    return {"posture": stand * posture, "track_lin": (1 - rec) * lin, "track_ang": (1 - rec) * ang, "rise": rec * (2.0 * low + 2.0 * tilt), "body_ang_vel_xy": (1 - rec) * root_rot,
             "termination": terminated, "joint_acc": jnp.sum(jnp.square(acc), -1), "joint_speed": (1 - rec) * jnp.sum(jnp.square(over_speed), -1),
             "joint_limits": lim, "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_clearance": clearance, "foot_flight": flight,
             "foot_slip": slip, "self_collision": collisions}  # fmt: skip
