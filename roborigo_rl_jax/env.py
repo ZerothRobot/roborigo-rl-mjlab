@@ -41,10 +41,10 @@ def _group(name):
     return "arm"
 
 
-# RoboRigo actuator snapshot plus the supplied 10/25 N.m module operating points. All speeds are output-shaft rad/s.
-# The 25 N.m table's 9477 rpm no-load value is interpreted as motor-side and divided by its 36:1 reducer; the 10 N.m
-# table gives 240 rpm. The full curve is not published: hold peak torque through 100 rpm, then decay linearly to zero
-# at no-load speed. Rated torque/speed remain continuous-operation references rather than an additional hard clip.
+# RoboRigo actuator snapshot plus the authoritative output-shaft 10/25 N.m module specifications.
+# Peak torque is held through 100 rpm, then decays linearly to zero at the specified output-side no-load speed.
+# Rated torque/speed remain continuous-operation references rather than an additional hard clip. Do not infer the
+# output-side no-load speed from the 25 N.m motor-side 9477 rpm table entry: the authoritative V3.11 value is 170 rpm.
 _M = {
     "leg": (0.02649, 25.0, 100.0, 3.0, 0.125, 0.51, 0.0432),
     "lateral": (0.0067367, 10.0, 80.0, 2.5, 0.0625, 0.146, 0.0306),
@@ -57,7 +57,7 @@ RATED_EFFORT = np.array([7.0 if _group(n) == "leg" else 3.75 for n in DOF], np.f
 RPM = 2 * math.pi / 60
 PEAK_SPEED = np.full(J, 100.0 * RPM, np.float32)
 RATED_SPEED = np.full(J, 120.0 * RPM, np.float32)
-NO_LOAD_SPEED = np.array([(9477.0 / 36.0 if _group(n) == "leg" else 240.0) * RPM for n in DOF], np.float32)
+NO_LOAD_SPEED = np.array([(170.0 if _group(n) == "leg" else 210.0) * RPM for n in DOF], np.float32)
 VELOCITY_LIMIT = np.array([min(12.0 if "ankle" in n else float("inf"), float(RATED_SPEED[i])) for i, n in enumerate(DOF)], np.float32)
 X1, X2 = PEAK_SPEED, NO_LOAD_SPEED
 Y1, Y2 = EFFORT.copy(), EFFORT.copy()
@@ -66,12 +66,12 @@ VA = 0.01  # rad/s at which the static friction is fully active
 # Nominal-model randomization, sampled once per environment. These extend AMP_mjlab's friction/CoM/encoder/push terms.
 MASS_SCALE = (0.90, 1.10)
 INERTIA_SCALE = (0.90, 1.10)
-ARMATURE_SCALE = (0.90, 1.10)
-MOTOR_SCALE = (0.90, 1.10)
-STATIC_FRICTION_SCALE = (0.80, 1.20)
-DYNAMIC_FRICTION_SCALE = (0.80, 1.20)
-KP_SCALE = (0.90, 1.10)
-KD_SCALE = (0.90, 1.10)
+ARMATURE_SCALE = (0.95, 1.05)  # common robot-wide calibration error
+MOTOR_SCALE = (0.95, 1.05)
+STATIC_FRICTION_SCALE = (0.90, 1.10)
+DYNAMIC_FRICTION_SCALE = (0.90, 1.10)
+KP_SCALE = (0.95, 1.05)
+KD_SCALE = (0.95, 1.05)
 DYNAMICS_CONTEXT_DIM = 12  # foot mu, torso CoM xyz, and the eight scales above
 
 _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.30, "left_ankle_pitch": -0.20,
