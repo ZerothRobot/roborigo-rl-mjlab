@@ -7,12 +7,18 @@ mjlab.  Geometry is immutable; curriculum changes only future reset origins.
 """
 from __future__ import annotations
 
+import jax.numpy as jnp
 import numpy as np
 
 TERRAIN_TYPES = (
     "stairs", "stairs_inv", "boxes", "rough", "slope", "slope_inv", "flat",
 )
 PEAK = dict(step_height=.10, box_height=.08, rough_height=.03, slope=.20)
+
+
+def clearance_target(current_height, ahead_height, base=.04):
+    """Base swing height plus only the positive local rise ahead of each foot."""
+    return base + jnp.clip(ahead_height - current_height, min=0)
 
 
 class TerrainCourse:

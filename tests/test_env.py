@@ -126,7 +126,12 @@ def test_rewards_and_amp_frame_shapes():
     high_kin = low_kin._replace(foot_h=jnp.zeros((N, 2)).at[0, 0].set(env.FOOT_CLEARANCE + 0.02))
     high = env.reward_terms(S, S, high_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
                             jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
-    np.testing.assert_allclose(np.asarray(high["foot_clearance"])[0], 0.02, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(high["foot_clearance"])[0], 0.0, atol=1e-7)  # higher clearance is allowed
+    adaptive_kin = target_kin._replace(foot_h=jnp.full((N, 2), 0.12))
+    adaptive = env.reward_terms(S, S, adaptive_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
+                                jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft,
+                                clearance_target=jnp.full((N, 2), 0.12))
+    np.testing.assert_allclose(np.asarray(adaptive["foot_clearance"]), 0.0, atol=1e-7)
     amp.use_wrists(True)
     f = amp.frame(S, jnp.zeros((N, 4, 3)))
     assert f.shape == (N, amp.FRAME_DIM) == (N, 60)

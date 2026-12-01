@@ -1,7 +1,7 @@
 import mujoco
 import numpy as np
 
-from roborigo_rl_jax.terrain import PEAK, TERRAIN_TYPES, TerrainCourse
+from roborigo_rl_jax.terrain import PEAK, TERRAIN_TYPES, TerrainCourse, clearance_target
 
 
 def test_static_course_contract():
@@ -27,6 +27,30 @@ def test_difficulty_and_spawn_origins_scale():
         assert np.isclose(z1 / z10, .1, atol=.02)
     for kind in ("stairs_inv", "slope_inv", "boxes", "rough", "flat"):
         assert c.origins[10, TERRAIN_TYPES.index(kind), 2] == 0
+
+
+def test_clearance_target_tracks_local_obstacle_height():
+    import jax.numpy as jnp
+
+    current = jnp.asarray([0, 0, 0, 0, .1, .2])
+    ahead = jnp.asarray([0, .10, .08, .03, .05, .15])
+    target = np.asarray(clearance_target(current, ahead))
+    np.testing.assert_allclose(target, [.04, .14, .12, .07, .04, .04], rtol=1e-6)
+
+
+def test_swing_target_uses_support_foot_reference():
+    import jax.numpy as jnp
+    from roborigo_rl_jax.sim import Sim
+
+    sim = Sim.__new__(Sim)
+    sim.support_height = lambda xy, origin: jnp.where(xy[..., 0] >= 0, .1, 0.0)
+    base_xy = jnp.asarray([[-.2, 0]])
+    foot_xy = jnp.asarray([[[-.1, 0], [.1, 0]]])
+    foot_z = jnp.asarray([[0, .2]])
+    foot_v = jnp.asarray([[[0, 0, 0], [1, 0, 0]]], jnp.float32)
+    foot_h, target = sim.swing_geometry(base_xy, foot_xy, foot_z, foot_v, jnp.zeros((1, 3)))
+    np.testing.assert_allclose(np.asarray(foot_h), [[0, .2]], atol=1e-6)
+    np.testing.assert_allclose(np.asarray(target), [[.04, .14]], atol=1e-6)
 
 
 def test_course_xml_compiles_without_robot():

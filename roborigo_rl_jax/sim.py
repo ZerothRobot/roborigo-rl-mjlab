@@ -26,7 +26,7 @@ from mujoco import mjx
 from . import amp, env, resets
 from .kin import Kinematics
 from .rot import axis_angle_to_mat, mm3, mv3, quat_to_mat, tr3
-from .terrain import TERRAIN_TYPES, TerrainCourse
+from .terrain import TERRAIN_TYPES, TerrainCourse, clearance_target
 
 XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
@@ -207,6 +207,7 @@ class View(NamedTuple):
     clearance: jax.Array  # (N, k) absolute termination-collider heights
     reward_soles: jax.Array  # (N, k) sole heights above the local support surface
     reward_clearance: jax.Array  # (N, k) termination-collider heights above the local support surface
+    swing_target: jax.Array  # (N, 2) base clearance plus the positive local rise ahead of each foot
 
 
 def unflatten(qpos, qvel):
@@ -315,6 +316,24 @@ class Sim:
         z1 = at(hi[..., 1], lo[..., 0]) * (1 - frac[..., 0]) + at(hi[..., 1], hi[..., 0]) * frac[..., 0]
         return z0 * (1 - frac[..., 1]) + z1 * frac[..., 1]
 
+    def swing_geometry(self, base_xy, foot_xy, foot_z, foot_v, terrain_origin):
+        """Support-foot reference and reward-only look-ahead target, shared by simulation and imagination."""
+        origins = terrain_origin[..., None, :]
+        under = self.support_height(foot_xy, origins)
+        local_h = foot_z - under
+        own_contact = jax.nn.sigmoid((env.FOOT_CONTACT_H - local_h) / env.FOOT_CONTACT_SOFT) > .5
+        other_contact = jnp.roll(own_contact, 1, axis=-1)
+        other_under = jnp.roll(under, 1, axis=-1)
+        base_support = self.support_height(base_xy, terrain_origin)
+        reference = jnp.where(own_contact, under, jnp.where(other_contact, other_under, base_support[..., None]))
+        speed = jnp.linalg.norm(foot_v[..., :2], axis=-1)
+        direction = foot_v[..., :2] / jnp.maximum(speed[..., None], 1e-6)
+        near = self.support_height(foot_xy + .12 * direction, origins)
+        middle = self.support_height(foot_xy + .24 * direction, origins)
+        far = self.support_height(foot_xy + .36 * direction, origins)
+        ahead = jnp.maximum(jnp.maximum(near, middle), far)
+        return foot_z - reference, clearance_target(reference, ahead, base=env.FOOT_CLEARANCE)
+
     def view_state(self, S, terrain_origin=None) -> View:
         p, R, v, w, q, qd = S
         P, Rs, V, W = self.kin.forward_vel(p, R, v, w, q, qd)
@@ -334,9 +353,15 @@ class Sim:
             reward_soles = soles - self.support_height(sole_pts[..., :2], terrain_origin[..., None, :])
             reward_clearance = clearance - self.support_height(coll_pts[..., :2], terrain_origin[..., None, :])
         n = self.foot_point_counts[0]
-        foot_h = jnp.stack([reward_soles[..., :n].min(-1), reward_soles[..., n:].min(-1)], -1)
+        foot_z = jnp.stack([soles[..., :n].min(-1), soles[..., n:].min(-1)], -1)
+        foot_xy = P[..., 1:3, :2]
+        if terrain_origin is None:
+            foot_h = foot_z
+            swing_target = jnp.full(foot_z.shape, env.FOOT_CLEARANCE, jnp.float32)
+        else:
+            foot_h, swing_target = self.swing_geometry(p[..., :2], foot_xy, foot_z, foot_v, terrain_origin)
         kin = env.Kin(Rs[..., 0, :, :], V[..., 0, :], W[..., 0, :], foot_v, foot_h, base_h)
-        return View(kin, p[..., 2], soles, clearance, reward_soles, reward_clearance)
+        return View(kin, p[..., 2], soles, clearance, reward_soles, reward_clearance, swing_target)
 
     def soft_contact(self, soles):
         """(N, 2) soft foot-ground contact of the imagined states: the lowest sole point of each foot near the floor."""
@@ -515,7 +540,8 @@ class Sim:
         terrain_edge = (terrain_edge_reached(data.qpos[:, :2], s.terrain_origin[:, :2], t, self.course.half)
                         if self.course is not None else jnp.zeros((N,), bool))
         timeout = (t >= env.MAX_EPISODE) | terrain_edge
-        terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, self.q_soft)
+        terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, self.q_soft,
+                                 clearance_target=v.swing_target)
         parts = env.weighted(terms)
         parts = jnp.where(diverged[:, None], 0.0, jnp.stack([parts[k] for k in env.TERMS], -1))
         reward = parts.sum(-1)
