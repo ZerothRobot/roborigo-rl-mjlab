@@ -1,0 +1,269 @@
+{
+  "note": "parts whose CAD mass is not volume*1000 kg/m3 (density override or assigned material); the original SolidWorks exporter ignored these and used 1000 kg/m3 for every part",
+  "parts": [
+    {
+      "part": "pelvis^Roborigo-2/10Nm关节模组-量产版本-V3.11-0929.STEP-1",
+      "link": "base_link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "镜向R_hip-ankle^Roborigo-2/镜向25Nm关节模组-量产版本-V3.11-0929.STEP-2",
+      "link": "base_link",
+      "mass_g": 350.0,
+      "volume_cm3": 104.727,
+      "effective_density_kg_m3": 3342.0,
+      "material": null
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/25Nm关节模组-量产版本-V3.11-0929.STEP-2",
+      "link": "base_link",
+      "mass_g": 350.0,
+      "volume_cm3": 104.727,
+      "effective_density_kg_m3": 3342.0,
+      "material": null
+    },
+    {
+      "part": "镜向R_hip-ankle^Roborigo-2/镜向25Nm关节模组-量产版本-V3.11-0929.STEP-1",
+      "link": "left_thigh_pitch_Link",
+      "mass_g": 350.0,
+      "volume_cm3": 104.727,
+      "effective_density_kg_m3": 3342.0,
+      "material": null
+    },
+    {
+      "part": "镜向R_hip-ankle^Roborigo-2/镜向10Nm关节模组-量产版本-V3.11-0929.STEP-1",
+      "link": "left_thigh_yaw_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "镜向R_hip-ankle^Roborigo-2/镜向25Nm关节模组-量产版本-V3.11-0929.STEP-3",
+      "link": "left_knee_Link",
+      "mass_g": 350.0,
+      "volume_cm3": 104.727,
+      "effective_density_kg_m3": 3342.0,
+      "material": null
+    },
+    {
+      "part": "镜向R_hip-ankle^Roborigo-2/镜向10Nm关节模组-量产版本-V3.11-0929.STEP-2",
+      "link": "left_knee_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "镜向R_hip-ankle^Roborigo-2/镜向10Nm关节模组-量产版本-V3.11-0929.STEP-3",
+      "link": "left_knee_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/25Nm关节模组-量产版本-V3.11-0929.STEP-1",
+      "link": "right_thigh_pitch_Link",
+      "mass_g": 350.0,
+      "volume_cm3": 104.727,
+      "effective_density_kg_m3": 3342.0,
+      "material": null
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/10Nm关节模组-量产版本-V3.11-0929.STEP-1",
+      "link": "right_thigh_yaw_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/25Nm关节模组-量产版本-V3.11-0929.STEP-3",
+      "link": "right_knee_Link",
+      "mass_g": 350.0,
+      "volume_cm3": 104.727,
+      "effective_density_kg_m3": 3342.0,
+      "material": null
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/edu_长连杆A-1",
+      "link": "right_knee_Link",
+      "mass_g": 50.299,
+      "volume_cm3": 4.227,
+      "effective_density_kg_m3": 11899.0,
+      "material": "长连杆A11899"
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/edu_短连杆B-1",
+      "link": "right_knee_Link",
+      "mass_g": 84.05,
+      "volume_cm3": 5.807,
+      "effective_density_kg_m3": 14475.0,
+      "material": "短连杆B14475"
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/10Nm关节模组-量产版本-V3.11-0929.STEP-2",
+      "link": "right_knee_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "R_hip-ankle^Roborigo-1/10Nm关节模组-量产版本-V3.11-0929.STEP-3",
+      "link": "right_knee_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "镜向R_shoulder-hand^Roborigo-2/镜向10Nm关节模组-量产版本-V3.11-0929.STEP-4",
+      "link": "torso_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "torso^Roborigo-1/电池上方通信板支撑板-1",
+      "link": "torso_Link",
+      "mass_g": 51.5,
+      "volume_cm3": 53.086,
+      "effective_density_kg_m3": 970.1,
+      "material": null
+    },
+    {
+      "part": "torso^Roborigo-1/电池底端固定板-1",
+      "link": "torso_Link",
+      "mass_g": 62.5,
+      "volume_cm3": 82.777,
+      "effective_density_kg_m3": 755.0,
+      "material": null
+    },
+    {
+      "part": "torso^Roborigo-1/后背拉杆固定件-1",
+      "link": "torso_Link",
+      "mass_g": 24.2,
+      "volume_cm3": 22.118,
+      "effective_density_kg_m3": 1094.1,
+      "material": null
+    },
+    {
+      "part": "torso^Roborigo-1/电池顶端护板-1",
+      "link": "torso_Link",
+      "mass_g": 59.4,
+      "volume_cm3": 78.165,
+      "effective_density_kg_m3": 759.9,
+      "material": null
+    },
+    {
+      "part": "torso^Roborigo-1/电池-1",
+      "link": "torso_Link",
+      "mass_g": 1000.0,
+      "volume_cm3": 588.456,
+      "effective_density_kg_m3": 1699.4,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/10Nm关节模组-量产版本-V3.11-0929.STEP-4",
+      "link": "torso_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "镜向R_shoulder-hand^Roborigo-2/镜向10Nm关节模组-量产版本-V3.11-0929.STEP-3",
+      "link": "left_arm_pitch_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "镜向R_shoulder-hand^Roborigo-2/镜向10Nm关节模组-量产版本-V3.11-0929.STEP-2",
+      "link": "left_arm_yaw_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "镜向R_shoulder-hand^Roborigo-2/镜向10Nm关节模组-量产版本-V3.11-0929.STEP-1",
+      "link": "left_arm_yaw_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/右肩膀-1",
+      "link": "right_arm_pitch_Link",
+      "mass_g": 84.1,
+      "volume_cm3": 80.806,
+      "effective_density_kg_m3": 1040.8,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/10Nm关节模组-量产版本-V3.11-0929.STEP-3",
+      "link": "right_arm_pitch_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/上臂肩膀连接件-1",
+      "link": "right_arm_roll_Link",
+      "mass_g": 34.8,
+      "volume_cm3": 34.319,
+      "effective_density_kg_m3": 1014.0,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/上臂-1",
+      "link": "right_arm_yaw_Link",
+      "mass_g": 68.1,
+      "volume_cm3": 65.289,
+      "effective_density_kg_m3": 1043.1,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/10Nm关节模组-量产版本-V3.11-0929.STEP-1",
+      "link": "right_arm_yaw_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/10Nm关节模组-量产版本-V3.11-0929.STEP-2",
+      "link": "right_arm_yaw_Link",
+      "mass_g": 170.0,
+      "volume_cm3": 57.852,
+      "effective_density_kg_m3": 2938.5,
+      "material": null
+    },
+    {
+      "part": "R_shoulder-hand^Roborigo-1/前臂-1",
+      "link": "right_elbow_pitch_Link",
+      "mass_g": 141.2,
+      "volume_cm3": 149.776,
+      "effective_density_kg_m3": 942.7,
+      "material": null
+    },
+    {
+      "part": "torso^Roborigo-1/腰部板块-1",
+      "link": "UNASSIGNED",
+      "mass_g": 57.8,
+      "volume_cm3": 58.974,
+      "effective_density_kg_m3": 980.1,
+      "material": null
+    }
+  ]
+}
