@@ -1,75 +1,65 @@
-# RoboRigo RL JAX Viewer
+# RoboRigo RL JAX Viewer — Flat
 
-类似 `roborigo-web` 的纯浏览器仿真评测窗口，但只保留 RoboRigo RL JAX 相关链路：
+本目录对应 `jax-flat` 分支，是纯浏览器平地仿真评测器：MuJoCo 3.16 WASM、5 ms × 4 substeps、50 Hz 策略控制、288 维 Actor（4 × 72）、BF16 MLP、ODE action integration 和观测归一化。物理与策略均在浏览器内运行，无 Python 后端。
 
-- **MuJoCo 3.16 WASM**：真实物理，5 ms × 4 substeps，50 Hz 策略控制。
-- **原生 RoboRigo**：22 个视觉网格、22 个碰撞网格、22 份逐字节复制的权威 STL。
-- **RoboRigo RL JAX Actor**：288 维输入（4 × 72）、BF16 MLP、ODE action integration、观测归一化。
-- **Three.js**：原始外观与材质；可叠加原生 collision mesh 线框。
-- **无后端**：策略推理和物理均在浏览器内运行。
+## 当前内置策略
 
-页面同时保留两份 averaged policy，可在右侧 **Checkpoint** 下拉框切换：
+页面保留两份 averaged policy，可在右侧 **Checkpoint** 下拉框切换：
 
-- 默认：`0030.npz`，**12550 iterations（最新）**，位于 `public/policy/latest.*`。
-- 对照：`0020.npz`，**8550 iterations**，位于 `public/policy/8550/`。
+- 默认：`0259.npz`，**91200 iterations**，位于 `public/policy/latest.*`；
+- 历史对照：`roborigo-0020.npz`，**8550 iterations**，位于 `public/policy/8550/`。
 
-切换会按当前场景模式重新复位，避免两份策略之间混入动作历史。
+它们都不是 `backups/flat-posture-18300/` 中的 18300 最优备份。切换 checkpoint 会按当前场景重新复位，避免混入动作历史。
 
-## 启动
+## 启动与测试
 
 ```powershell
-cd roborigo-rl-jax/viewer
+cd roborigo-rl-mjlab/viewer
 npm ci
 npm run dev
 ```
 
-打开 <http://127.0.0.1:32643>。
+打开终端显示的地址，默认配置为 <http://127.0.0.1:32643>。
 
 ```powershell
-npm test            # 14 项：策略、观测、网格、控制、拖拽及电机限值契约
-npm run test:browser # 真实 Chrome：交互回归 + 8 个倒地起点各 8 秒电机评测
-npm run build       # 生产构建到 viewer/dist
+npm test
+npm run test:browser
+npm run build
 ```
 
-浏览器测试要求本机有 Chrome／Edge，也可用 `CHROME_PATH` 指定浏览器。报告与截图写入 `viewer/.tmp/browser-smoke.json` 和 `viewer-smoke.png`；12550 策略的 8 组倒地逐关节电机报告写入 `viewer/reports/actuator-fallen-12550.json`，电机面板截图写入 `.tmp/actuator-panel.png`。
-
-## 关节电机与限值
-
-- 右侧“关节电机”面板显示 21 个关节的角度、目标角、实际转速／rpm、实际扭矩、未裁剪 PD 需求扭矩、机械功率、峰值和超限状态；“峰值清零”可重新统计当前工况。
-- 每个 **5 ms 物理子步（200 Hz）**都记录，避免漏掉 50 Hz 控制周期内的瞬时冲击。实际扭矩取 MuJoCo `qfrc_actuator` 的关节广义力，需求扭矩为 `kp * (target - q) - kd * qd`；浏览器回归同时验证 `qfrc_actuator` 与 `actuator_force` 的一致性。
-- 峰值有效扭矩按输出轴转速计算：100 rpm 前保持 `env.EFFORT`，随后线性下降，到各模组空载转速时为零。面板转速参考为额定 120 rpm，踝关节保留更低的 `12 rad/s`；它是超额定转速提示，不是直接裁剪 `qvel`。
-- 25 N·m 模组的 9477 rpm 按电机端除以 36 减速比解释，10 N·m 模组空载为输出端 240 rpm。完整厂商 torque-speed 曲线尚未提供，因此当前是保守插值边界，不是实机辨识曲线。实际扭矩受执行器裁剪，PD 需求可能仍超过当前转速下的可用峰值，两种状态分别显示。
-- 调试接口：`window.__ROBORIGO__.actuatorTelemetry()` 返回完整快照；`window.__ROBORIGO__.reset('fallen', 0)` 可确定性选择第 1 个倒地起点，索引范围为 `0…7`。
-- 自动评测对 8 个起点分别保存初始 keyframe，再清零峰值并运行 400 个策略周期（8 秒、1600 个物理子步）；报告保留每个关节的峰值、峰值时刻和超限子步数。
-- `reports/` 中旧的 12550 实测报告属于修改执行器曲线前的固定限值版本，仅保留作历史对照；旧策略不代表已经适配当前奖励、命令范围或新数据集，需重新训练后再更新评测数字。
+浏览器测试要求本机有 Chrome／Edge，也可用 `CHROME_PATH` 指定浏览器。测试报告与截图写入 `viewer/.tmp/`；`viewer/reports/` 中 12550 的报告属于历史模型，不能当作当前 91200、8550 或 18300 模型的结果。
 
 ## 交互
 
-- 右侧 Checkpoint 下拉框可切换 12550／8550 两份策略；默认 12550。
-- **拖拽机器人**：Raycast 命中本体后拖出方向箭头，松手把拖拽向量（最长 `1.15 m`）乘以 `4.8` 并累加到根的世界系线速度 `qvel[0..2]`。这与参考 `roborigo-web` 一致，是施加冲量，不是修改 `qpos` 搬运机器人。
-- `W / S`：前后；`A / D`：左右横移；`Q / E`：左右偏航；方向键也可控制平移。移动键是持续按下生效、松开归零，暂停时按键会自动继续仿真，窗口失焦会清空按键。
-- 输入优先级为 **键盘 > 已连接手柄 > 虚拟摇杆**。左摇杆控制 XY，右摇杆 X 控制偏航；虚拟摇杆有 12% 中心死区，释放／取消自动回中。
-- 手柄首次使用需在页面加载后按任意键激活；左摇杆移动，右摇杆转身，支持 standard／DirectInput 轴位、断连宽限和后台轮询。
-- 右侧三个滑块是各轴**速度限幅**，不是直接速度设定。键盘使用满幅，摇杆按位移线性输出。
-- `Space`：暂停／继续；`R`：当前模式重新复位。切到后台会自动暂停，回到页面只恢复此前正在运行的仿真。
-- 最终指令范围始终为 `vx [-1.0, 1.0]`、`vy [-1.0, 1.0]`、`wz [-1.0, 1.0]`。
-- “步态起点”从 376 个精选 gait 参考帧随机开始；“倒地复位”从 8 个 recovery 非站立帧随机开始。
-- “随机推力”按训练方式覆盖六维根速度：线速度 `x/y/z=±1.0/±0.5/±0.4 m/s`，角速度 `roll/pitch/yaw=±0.52/±0.52/±0.78 rad/s`；与上述拖拽冲量是两个独立评测入口。
+- **Checkpoint**：切换 91200／8550，默认 91200。
+- **W/S、A/D、Q/E**：前后、横移和偏航；方向键也可控制平移。
+- 输入优先级为 **键盘 > 已连接手柄 > 虚拟摇杆**；左摇杆控制 XY，右摇杆 X 控制偏航。
+- 右侧滑块是各轴速度限幅，最终范围为 `vx [-0.8,0.8] m/s`、`vy [-0.6,0.6] m/s`、`wz [-0.8,0.8] rad/s`。
+- `Space` 暂停／继续，`R` 当前模式复位；切到后台自动暂停，失焦清空按键。
+- “步态起点”从 gait 参考帧开始，“倒地复位”从 recovery 非站立帧开始。
+- 拖拽机器人施加受约束的根速度冲量，不直接修改 `qpos` 搬运机器人；它与“随机推力”是两个独立入口。
 
-## 替换 checkpoint
+## 关节电机与限值
 
-RoboRigo RL JAX checkpoint 不需要 ONNX。导出器生成 float32 tensor binary、manifest 和数值 golden：
+- 电机面板显示 21 关节角度、目标角、实际转速、实际扭矩、未裁剪 PD 需求、机械功率、峰值和超限状态。
+- 每个 **5 ms 物理子步（200 Hz）**均记录，避免漏掉 50 Hz 控制周期内的瞬时冲击。
+- 实际扭矩取 MuJoCo `qfrc_actuator`，PD 需求为 `kp * (target - q) - kd * qd`。
+- 输出轴 100 rpm 前保持峰值力矩，之后线性下降；腿部模组 170 rpm、手臂/腰部模组 210 rpm 到达当前保守空载端点。120 rpm 是软转速参考，踝关节另有 `12 rad/s` 参考；不直接裁剪 `qvel`。
+- 该曲线不是完整实机辨识电机图；实际执行器扭矩和未裁剪 PD 需求应分别解读。
+- 调试接口：`window.__ROBORIGO__.actuatorTelemetry()`；`window.__ROBORIGO__.reset('fallen', 0)` 可选择第 1 个倒地起点，索引为 `0…7`。
 
-在仓库根目录运行：
+## 导出并评测 18300 平地模型
+
+在仓库根目录执行：
 
 ```powershell
 .venv\Scripts\python.exe tools\export_web_policy.py `
-  .tmp\roborigo-0030.npz `
-  --metadata .tmp\roborigo-0030.json `
+  backups\flat-posture-18300\checkpoints\actor-18300.npz `
+  --metadata backups\flat-posture-18300\checkpoints\0011.json `
   --out viewer\public\policy
 ```
 
-默认导出 `avg`；传 `--which live` 可导出 live actor。`viewer/src/main.js` 加载 `public/policy/latest.json`。
+默认导出 `avg`；传 `--which live` 可导出 live Actor。`viewer/src/main.js` 和 `src/simulator.js` 加载 `public/policy/latest.json`。替换文件后需重新构建 `docs/`，静态试玩版才会同步更新。
 
 ## 重新生成原生场景
 
@@ -80,29 +70,23 @@ RoboRigo RL JAX checkpoint 不需要 ONNX。导出器生成 float32 tensor binar
 .venv\Scripts\python.exe viewer\scripts\build_scene.py
 ```
 
-构建会重新检查质量、惯量、质心、惯量四元数、关节轴、限位和关节位置，要求最大误差为零。
-
 ## 代码入口
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/main.js` | UI 集成、实时调度、模式切换、暂停与可见性生命周期 |
-| `src/controls.js` | 持续键盘、双摇杆、输入源优先级、速度限幅和手柄轮询 |
-| `src/gamepad.js` | 手柄选择、轴位推断、死区和设备名称 |
-| `src/robot-drag.js` | 机器人 Raycast、拖拽箭头与根世界系速度冲量 |
-| `src/simulator.js` | MuJoCo VFS、物理循环、执行器公式、reset／push、200 Hz 电机采样 |
-| `src/actuator-monitor.js` | 21 关节实际／需求扭矩、转速、功率、峰值和超限统计 |
-| `src/motor-panel.js` | 关节电机明细、21 行状态表和超限 UI |
-| `src/observation.js` | 72 维单帧、4 帧历史、坐标变换、追踪指标 |
-| `src/policy.js` | 无依赖 BF16 MLP 和 ODE Actor |
-| `src/scene.js` | 原生 STL、材质、碰撞线框、相机与灯光 |
-| `src/telemetry.js` | 最近 10 秒速度追踪曲线 |
-| `scripts/build_scene.py` | MJCF 执行器／地面集成与初始状态导出 |
-| `../tools/export_web_policy.py` | NPZ 策略导出和 JAX 对照 |
+| `src/main.js` | UI、调度、checkpoint 与场景切换 |
+| `src/controls.js` / `src/gamepad.js` | 键盘、摇杆、手柄与速度限幅 |
+| `src/robot-drag.js` | 拖拽箭头与根速度冲量 |
+| `src/simulator.js` | MuJoCo VFS、物理循环、reset／push、200 Hz 电机采样 |
+| `src/actuator-monitor.js` / `src/motor-panel.js` | 电机统计与面板 |
+| `src/observation.js` | 72 维单帧与 4 帧历史 |
+| `src/policy.js` | BF16 MLP 与 ODE Actor |
+| `src/scene.js` | 原生 STL、材质、碰撞线框与相机 |
+| `../tools/export_web_policy.py` | NPZ 策略导出和 JAX 数值对照 |
 
 ## 数值与适用范围
 
-- 12550／8550 策略导出时，8 组随机输入的 JavaScript 等价实现与 JAX 的 raw／ODE action 最大绝对误差分别约 `4.77e-7`／`2.38e-7`；Node 测试再次验证两份实际 JS。
-- 单帧 72 维与当前训练源码一致：陀螺仪 3、投影重力 3、根系速度指令 3、`q-defaultQ` 21、`qd` 21、上一动作 21；4 帧组成 288 维。
-- 页面使用**名义参数、无观测噪声、无域随机化**；它不是一个 4096 环境的 Warp 批量训练器。
+- 每份内置策略附 `golden.json`，用于 JavaScript 与 JAX 的 raw/integrated action 数值对照；具体结果以当前文件和测试输出为准。
+- 单帧 72 维与训练源码一致，4 帧组成 288 维；Actor 输入保持 21 维动作输出。
+- 页面使用名义参数、无观测噪声、无训练域随机化，也不是 Warp 批量训练器。
 - WASM 与 GPU Warp 的接触求解和浮点结果不会逐位相同；交互评测应与 `roborigo_rl_jax.evaluate` 的批量统计配合使用。
