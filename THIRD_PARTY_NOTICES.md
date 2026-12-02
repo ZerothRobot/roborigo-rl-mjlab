@@ -141,13 +141,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Motion data
-
-The clips are not part of this repository; `tools/download_data.sh` downloads them from their sources, whose licenses apply:
-legged_lab's G1 walk-and-run clips (https://github.com/zitongbai/legged_lab; retargets of AMASS / ACCAD, under AMASS's license) and
-Unitree's G1 retarget of LAFAN1 (https://huggingface.co/datasets/lvhaidong/LAFAN1_Retargeting_Dataset; LAFAN1 by Ubisoft La Forge,
-CC BY-NC-ND 4.0).
-
 ## Dependencies
 
 JAX, MuJoCo, MJX, MuJoCo Warp and NVIDIA Warp (Apache-2.0), NumPy and Pillow are installed from their own distributions under their
