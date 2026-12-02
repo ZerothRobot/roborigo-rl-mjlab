@@ -1,27 +1,61 @@
-# RoboRigo RL JAX technical contract
+# RoboRigo RL JAX — Privileged rough-terrain technical contract
 
-RoboRigo RL JAX is adapted from pristine InstantAMP commit `9fc8031055a18d58e84d9de90639660e7aa6b491`. This document records the current robot, motion, simulation and training contract; the repository and Python package use the `roborigo-rl-jax` / `roborigo_rl_jax` names.
+本文档对应 `ZerothRobot/roborigo-rl-mjlab` 的 **`jax-rough`** 分支。Python 包为 `roborigo_rl_jax`；`jax-flat` 是不含地形特权和逐地形课程的独立平地分支。
 
-## What is adapted
+## 来源与机器人契约
 
-- RoboRigo's 21 joints, non-mirrored axes/limits, default standing pose, base height, actuator armature/effort/PD/action-scale/friction.
-- `assets/roborigo/roborigo.xml`: the 22 native STL files from `roborigo-description` are copied byte-for-byte and shared by 22 original visual geoms and 22 collision geoms. No visual stripping, mesh decimation or 32-face re-hulling remains. Real simulation uses those native collisions; imagined clearance uses MuJoCo's exact compiled hull vertices (3,458 across all meshes), not a second approximate geometry and not the dense visual tessellation. Source and generated MJCF differ by `0.0` in mass, inertia, CoM, inertial quaternion, joint axis, range and position. The two same-side knee/ankle-roll pairs are excluded because the authoritative full collision meshes already penetrate throughout the canonical motion banks; all other self-collisions and foot-ground contacts remain enabled. Foot `condim=3` / nominal friction `1.0` and other robot collider `condim=1` follow the description's collision contract.
-- Velocity commands retain InstantAMP's uniform sampler and 3–8 s resampling with the requested symmetric envelope: `vx=[-1.0,1.0] m/s`, `vy=[-1.0,1.0] m/s`, `wz=[-1.0,1.0] rad/s`. The selected demonstrations cover most bins but their persistent median speeds do not reach every edge of this envelope, so edge commands remain an evaluated extrapolation rather than guaranteed tracking performance.
-- `data/roborigo/gait`: 376 selected clips, 132,939 frames / 2,658.78 s at 50 Hz; the previous 14 clips were removed.
-- `data/roborigo/recovery`: 8 clips, 2,549 frames / 50.98 s at 50 Hz.
+实现改编自 InstantAMP 基线提交 `9fc8031055a18d58e84d9de90639660e7aa6b491`，保留 ODE Actor、可微世界模型、48 步想象、Critic、PPO 混合、双 WGAN-GP、命令状态机、reset/get-up 逻辑和优化器。
 
-The NPZ motion clips are local runtime inputs and are intentionally excluded from GitHub. Place them at the paths above before running the complete tests or training; the browser viewer does not require them.
-- AMP uses 60 features: 21 joint positions + 21 velocities + base angular velocity (3) + gravity (3) + four key-body positions (12). Arm ends replace wrist key bodies; there is no wrist reward.
+- 21 个主动关节，使用 RoboRigo 权威轴向、限位、默认站姿、基座高度、执行器与动作缩放。
+- `assets/roborigo/roborigo.xml` 使用 22 份原生 STL，同时构建 22 个视觉几何和 22 个碰撞几何；不做视觉抽壳或低面数碰撞替代。
+- 真实仿真使用原生 MuJoCo Warp 接触；想象接触和碰撞采用可微近似，不能要求两者逐位一致。
+- Actor 单帧只含 72 维本体感知：陀螺仪 3、投影重力 3、速度命令 3、关节位置 21、关节速度 21、上一动作 21；4 帧组成 288 维，输出 21 维。
+- 220 维地形特权几何只进入世界模型和 Critic；它不改变 Actor 输入，不属于部署时的外部感知要求。
+- 七类地形为 `flat`、`rough`、`slope_up`、`slope_down`、`stairs_up`、`stairs_down`、`random_grid`。台阶/方块主要覆盖约 2–10 cm，粗糙地形约 ±1–3 cm，坡度包络为 0.03–0.16。
+- 速度命令范围为 `vx=[-0.8,0.8] m/s`、`vy=[-0.6,0.6] m/s`、`wz=[-0.8,0.8] rad/s`，课程可以逐级缩放该包络。
+- `data/roborigo/gait`：376 段、132,939 帧、2,658.78 s；`data/roborigo/recovery`：8 段、2,549 帧、50.98 s；均为 50 Hz，且不随 GitHub 分发。
+- AMP 使用 60 个特征：21 关节位置、21 关节速度、基座角速度 3、投影重力 3、四个关键刚体位置 12。
 
-The InstantAMP ODE actor, world model, 48-step imagination, critic, PPO mixture, WGAN-GP discriminators, command state machine, reset/get-up logic and optimizers remain the reference implementation. The current task contract deliberately changes the following:
-- Linear/angular tracking kernels are `0.25 m/s` and `0.5 rad/s`; linear tracking weight is `1.5`. Locomotion adds a one-sided 4 cm swing-clearance penalty, a small two-foot-flight penalty, stronger contact-weighted slip (`-1.0`) and a rated-speed excess penalty. All foot terms are gated by upright, non-recovery and commanded-motion state, so get-up behavior retains its separate recovery objective.
-- The actuator uses output-side peak torque through 100 rpm, then a linear decay to zero at no-load speed (240 rpm for 10 N.m modules; 9477/36 rpm for 25 N.m modules). Rated 120 rpm is a soft speed-reference penalty, with the lower 12 rad/s ankle reference retained; joint velocity is never clipped directly. The curve is a conservative interpolation of the supplied table, not a measured full motor map.
-- Domain randomization retains AMP_mjlab's foot friction `[0.3,1.2]`, encoder bias, torso CoM offset, observation noise and 1–3 s six-component root pushes. Per-environment nominal mass/inertia/armature/motor strength and PD gains vary by ±10%, static/dynamic joint friction by ±20%. These eight scales join foot friction and CoM offset in the 12-dimensional world-model context. Rough terrain and height scans are not part of this flat-ground JAX task.
-- Locomotion AMP defaults to `--amp_sampling command`: equal probability mass per clip, uniform windows within a clip, then 5×5×5 `(vx,vy,wz)` histogram matching against valid robot windows. `--amp_sampling clip` disables command matching and `--amp_sampling window` restores the legacy frame-weighted sampler. Recovery AMP remains unchanged.
+## 奖励、执行器与随机化
 
-Only upright/rise heights are scaled by the ratio of RoboRigo's standing base height (`0.3617 m`) to G1's (`0.78 m`).
+- 线速度与角速度跟踪核分别为 `0.25 m/s` 和 `0.5 rad/s`；零指令默认姿态奖励继续生效。
+- 摆动相足底 clearance、双脚腾空、接触加权滑移和超额定速度惩罚仅在相应的直立、非恢复和运动状态下生效，起身仍使用独立恢复目标。
+- 执行器在输出轴 100 rpm 前保持峰值力矩，随后线性下降；腿部模组 170 rpm、手臂/腰部模组 210 rpm 到达当前保守空载端点。120 rpm 是软转速参考，踝关节另有 `12 rad/s` 下限参考；不直接裁剪关节 `qvel`。该曲线不是完整实机辨识电机图。
+- 每个环境固定采样质量/惯量 `[0.90,1.10]`，转子惯量和电机强度 `[0.95,1.05]`，库仑/粘性关节摩擦 `[0.90,1.10]`，KP/KD `[0.95,1.05]`。
+- 足底摩擦为 `[0.3,1.2]`；另有躯干质心偏移、控制目标编码器偏置、观测白噪声和周期性根速度扰动。
+- 上述足底摩擦、质心 xyz 与八个动力学缩放组成 12 维世界模型上下文。地形上下文和动力学上下文都不直接输入 Actor。
+- 周期性根速度扰动不覆盖所有地形 reset，不能把平地抗扰训练等同于全地形抗扰能力。
+- 当前训练没有观测/动作通信时延随机化；观测噪声通过不能代表时延鲁棒性。
 
-## Rebuild assets and motions
+## 安装与验证
+
+```bash
+python -m pip install -r requirements.txt
+JAX_PLATFORMS=cpu python -m pytest tests -q
+# GPU：
+python tools/check_heads.py --n 1024 --steps 100
+```
+
+测试覆盖资产、观测/动作契约、地形上下文、接触预算、执行器、运动学、reset、AMP、世界模型与 Critic 等。文档不把历史测试数量、课程等级或历史浏览器报告当成本次提交的重新验收结果。
+
+## 训练与模型来源
+
+备份模型对应的独立 12 小时实验配置：
+
+```bash
+python -m roborigo_rl_jax.train \
+  --log_dir runs/terrain-privileged-wm-critic-scratch-12h-v1 \
+  --minutes 720 --num_envs 8192 --nccdmax 8 \
+  --buffer_steps 150 --imag_remat full --terrain 1
+```
+
+该实验从随机初始化开始，`load_checkpoint=""`，没有加载 `0011` 或旧地形/平地 checkpoint，也没有继承旧优化器、归一化或配置兼容状态。`nconmax=64` 保持普通接触容量，`nccdmax=8` 设置每世界独立 CCD scratch 预算；训练日志应持续检查 CCD overflow 和非有限状态。
+
+`backups/terrain-scratch-82250/` 保存 checkpoint `0319`、iteration `82250` 的 averaged Actor。选择采用固定 L8、无观测噪声逐地形诊断，并结合回报、跟踪、存活和跌倒率；它不是最后一步模型，也不是从故障 checkpoint 续训的产物。
+
+该实验最终由用户停止于 iteration `87700`、约 701 分钟和 `718,700,544` 环境步。`backups/flat-posture-18300/` 仅为历史平地对照，不是本次地形训练的初始化来源。
+
+## 重建资产和运动数据
 
 ```bash
 python tools/build_roborigo_asset.py --source /path/to/roborigo-description/assets/roborigo/mjcf/roborigo.xml
@@ -29,27 +63,4 @@ python tools/convert_roborigo_motions.py /path/to/canonical/gait data/roborigo/g
 python tools/convert_roborigo_motions.py /path/to/canonical/recovery data/roborigo/recovery
 ```
 
-The asset builder needs MuJoCo and NumPy from `requirements.txt`; no mesh-simplification package is used. Generated native assets are included. Motion conversion accepts canonical NPZ fields `joint_names`, `body_names`, `joint_pos/vel`, `body_pos_w`, `body_quat_w` (wxyz), `body_lin_vel_w` and `body_ang_vel_w`, and writes InstantAMP's xyzw root-quaternion contract.
-
-## Validation
-
-```bash
-JAX_PLATFORMS=cpu python -m pytest tests -q
-# GPU, after installing requirements.txt:
-python tools/check_heads.py --n 1024 --steps 100
-```
-
-Current local CPU validation: 12 passed in 300.13 s. The tests cover native mesh hashes and visual/collision counts, the requested command envelope, independent ordinary/CCD contact budgets, actuator equality with MuJoCo, the new torque-speed knee/no-load endpoint, velocity kinematics, per-foot clearance, default ground clearance, reset banks, exclusion of persistent source knee/foot overlaps, both AMP window types and command-matched sampling, the 12-dimensional dynamics context, world-model target/integrator inversion, finite nonzero WM and Actor-through-reward gradients, and a real Critic update. The viewer additionally passes 14 Node tests, a production Vite build and a real headless-Chrome MuJoCo interaction/physics regression with zero runtime errors. A two-world MuJoCo Warp step also completed with finite `qpos/qvel`, a `(2,12)` dynamics context, 13 reward terms, zero CCD overflow and zero divergence. The earlier RTX 4090 baseline results are historical and have not been rerun for this modified contract.
-
-## Train
-
-```bash
-python -m pip install -r requirements.txt
-# RTX 4090 24 GiB, native assets and requested command envelope:
-# Keep all 64 ordinary contacts per world; bound only the independent CCD scratch pool.
-python -m roborigo_rl_jax.train --log_dir runs/roborigo-rl-jax-4090-e4096-2h --minutes 120 --num_envs 4096 --nccdmax 16 --imag_remat full
-```
-
-The 4090 configuration retains the complete InstantAMP recipe: ODE `dmax=3.24` / `amax=20`, 48-step horizon, 200 WM-only iterations, Critic and PPO mixture enabled. `nconmax=64` remains unchanged, while `nccdmax=16` sizes Warp's independent CCD scratch pool instead of implicitly setting it to 64 per world. CCD overflow is accumulated across all four physics substeps and reported in training logs; `nccdmax=0` preserves the original allocation behavior. This capacity change is validated by overflow and aggregate contact checks, not by a claim of bitwise trajectory equality: native GPU contact reduction is not bitwise deterministic even between identical-capacity simulator instances. The 4096-environment native run reached iteration 600 with zero CCD overflow, about 9.06 GiB GPU memory and 2.953 iterations/s (12,096 environment steps/s) over the matched 250–600 interval. Full imagination rematerialization remains enabled. Checkpoints are written under the run's `ckpt` directory every two minutes.
-
-The earlier `roborigo-4090-e2560` run predates the native geometry, requested command envelope and two contact exclusions, and is retained only as a comparison baseline. Its full checkpoint contains a world model and optimizer state learned under different contact and command dynamics, so the native run starts cleanly rather than resuming that state.
+运动转换接收 canonical NPZ 的 `joint_names`、`body_names`、`joint_pos/vel`、`body_pos_w`、`body_quat_w`（wxyz）、`body_lin_vel_w` 和 `body_ang_vel_w`，输出项目统一的 50 Hz、xyzw 根四元数格式。
