@@ -1,6 +1,6 @@
 """Fixed-command, fixed-start evaluation of a checkpoint in the MJX training engine.
 
-Mirrors the web evaluation protocol: standing keyframe (qpos z=0.3617, identity quaternion,
+Mirrors the web evaluation protocol: standing keyframe (qpos z=env.DEFAULT_HEIGHT, identity quaternion,
 env.DEFAULT_Q, zero velocities), a constant body-frame command, no pushes, no command redraw.
 Used to compare against roborigo-web's MuJoCo WASM results scenario by scenario.
 """

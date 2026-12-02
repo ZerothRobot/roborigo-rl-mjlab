@@ -36,6 +36,7 @@ DIVERGED = 1e3  # |qvel| beyond this counts as a physics failure
 NCONMAX, NJMAX = 64, 640  # contact and constraint pools per world
 WALK_DIR = "data/roborigo/gait"
 FLOOR_DIR = "data/roborigo/recovery"
+BANK_ROOT_Z_OFFSET = env.DEFAULT_HEIGHT - 0.3617  # preserve gait flight phases while retargeting the old bank to the new leg geometry
 
 
 def terrain_edge_reached(xy, origin, episode_length, half_size, threshold_fraction=.95):
@@ -159,6 +160,8 @@ class World(NamedTuple):
     act: env.ActuatorParams
     bias: jax.Array  # (N, J) encoder bias
     rand: jax.Array  # (N, 8) mass, inertia, armature, motor, Fs, Fd, kp and kd scales
+    obs_delay: jax.Array  # (N,) observation packet delay in policy steps, sampled once per world
+    act_delay: jax.Array  # (N,) executed-action delay in policy steps, sampled once per world
     model: mjx.Model
     walk: dict  # reset frames of the walking and running clips
     floor: dict  # reset frames of the get-up clips in which the robot is not up
@@ -168,7 +171,10 @@ class State(NamedTuple):
     data: mjx.Data
     world: World
     obs: jax.Array  # (N, OBS_DIM) actor observation history (with noise)
+    raw_frame: jax.Array  # (N, FRAME_DIM) latest undelayed packet, kept separately from the delayed history
+    raw_frame_prev: jax.Array  # (N, FRAME_DIM) preceding undelayed packet for the 40 ms case
     a_last: jax.Array  # (N, J) last raw action (zero after a reset)
+    a_last_prev: jax.Array  # (N, J) preceding raw action for the 40 ms case
     a_ode: jax.Array  # (N, J) last action without exploration noise (the ODE actor integrates from it)
     cmd: env.Cmd
     c_obs: jax.Array  # (N, 3) the command in the current observation
@@ -399,9 +405,10 @@ class Sim:
         return self.kin_amp.forward(p, R, q)[0]
 
     def context(self, s: State):
-        """(N, 12) dynamics context: foot friction, torso CoM offset and the eight nominal-model scales."""
+        """(N, 14) dynamics context: foot friction, torso CoM offset, eight scales and normalized observation/action delays."""
         m, w = self.m, s.world
-        return jnp.concatenate((w.geom_friction[:, self.foot_geoms[0], :1], w.body_ipos[:, self.torso] - m.body_ipos[self.torso], w.rand), -1)
+        delays = jnp.stack((w.obs_delay / env.OBS_DELAY_STEPS[1], w.act_delay / env.ACT_DELAY_STEPS[1]), -1).astype(jnp.float32)
+        return jnp.concatenate((w.geom_friction[:, self.foot_geoms[0], :1], w.body_ipos[:, self.torso] - m.body_ipos[self.torso], w.rand, delays), -1)
 
     def set_terrain(self, s: State, level) -> State:
         """Set course rows for evaluation/initialization; episodes then advance independently."""
@@ -415,7 +422,7 @@ class Sim:
     # ------------------------------------------------------------------ setup
     def world(self, key) -> World:
         m, N = self.m, self.N
-        keys = jax.random.split(key, 11)
+        keys = jax.random.split(key, 13)
         k_mu, k_b, k_com = keys[:3]
         tile = lambda x: jnp.tile(jnp.asarray(x, jnp.float32)[None], (N,) + (1,) * np.ndim(x))  # noqa: E731
         scale = lambda k, bounds: jax.random.uniform(k, (N, 1), minval=bounds[0], maxval=bounds[1])  # noqa: E731
@@ -443,8 +450,10 @@ class Sim:
         forcerange = jnp.stack((-effort, effort), -1)
         act = env.ActuatorParams(kp, kd, effort, fs, fd)
         rand = jnp.concatenate((mass, inertia, armature, motor, fs_scale, fd_scale, kp_scale, kd_scale), -1)
+        obs_delay = jax.random.randint(keys[11], (N,), env.OBS_DELAY_STEPS[0], env.OBS_DELAY_STEPS[1] + 1)
+        act_delay = jax.random.randint(keys[12], (N,), env.ACT_DELAY_STEPS[0], env.ACT_DELAY_STEPS[1] + 1)
         return World(ipos, body_mass, body_inertia, fr, dof_armature, gainprm, biasprm, forcerange, act, bias, rand,
-                     getattr(self, "mx", None), self.walk, self.floor)  # (no model: built with physics=False)
+                     obs_delay, act_delay, getattr(self, "mx", None), self.walk, self.floor)  # (no model: built with physics=False)
 
     def _push_interval(self, key):
         u = jax.random.uniform(key, (self.N,), minval=env.PUSH_INTERVAL[0], maxval=env.PUSH_INTERVAL[1])
@@ -460,7 +469,7 @@ class Sim:
         wb = world.walk
         q = jnp.clip(wb["q"][i], self.q_soft[:, 0], self.q_soft[:, 1])
         origin = jnp.zeros((N, 3)) if terrain_origin is None else terrain_origin
-        qpos = jnp.concatenate((origin[:, :2], origin[:, 2:3] + wb["z"][i][:, None], wb["quat"][i], q), -1)
+        qpos = jnp.concatenate((origin[:, :2], origin[:, 2:3] + (wb["z"][i] + BANK_ROOT_Z_OFFSET)[:, None], wb["quat"][i], q), -1)
         qvel = jnp.concatenate((wb["v"][i], mv3(tr3(quat_to_mat(wb["quat"][i])), wb["w"][i]), wb["qd"][i]), -1)
         if self.reset_floor > 0:
             z, quat, v, w, fq, fqd, _ = resets.states(kf, world.floor, N, "floor", self.q_soft[:, 0], self.q_soft[:, 1])
@@ -483,7 +492,8 @@ class Sim:
         on = done[:, None]
         d = s.data.replace(qpos=jnp.where(on, qpos, s.data.qpos), qvel=jnp.where(on, qvel, s.data.qvel), qacc_warmstart=jnp.where(on, 0.0, s.data.qacc_warmstart))
         cmd = env.where_cmd(done, env.sample_cmd(kc, self.N, s.cmd.scale), s.cmd)
-        return s._replace(data=d, a_last=jnp.where(on, 0.0, s.a_last), a_ode=jnp.where(on, 0.0, s.a_ode), cmd=cmd, t=jnp.where(done, 0, s.t),
+        return s._replace(data=d, a_last=jnp.where(on, 0.0, s.a_last), a_last_prev=jnp.where(on, 0.0, s.a_last_prev),
+                          a_ode=jnp.where(on, 0.0, s.a_ode), cmd=cmd, t=jnp.where(done, 0, s.t),
                           was_up=jnp.where(done, was_up, s.was_up), down=jnp.where(done, ~was_up, s.down), push_t=jnp.where(done, 0, s.push_t),
                           push_at=jnp.where(done, self._push_interval(kp), s.push_at), ep_sums=jnp.where(on, 0.0, s.ep_sums))  # fmt: skip
 
@@ -494,7 +504,8 @@ class Sim:
         data = jax.vmap(lambda q: self.dx.replace(qpos=q))(jnp.zeros((N, self.m.nq), jnp.float32))
         z, zi, zb = jnp.zeros((N,), jnp.float32), jnp.zeros((N,), jnp.int32), jnp.zeros((N,), bool)
         cmd = env.Cmd(jnp.zeros((N, 3)), z, zb, zb, z, jnp.ones(3, jnp.float32))
-        s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)),
+        s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, env.FRAME_DIM)), jnp.zeros((N, env.FRAME_DIM)),
+                  jnp.zeros((N, J)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)),
                   jnp.zeros((N, 3)), zi, jnp.arange(N, dtype=jnp.int32) % len(TERRAIN_TYPES),
                   zi, jnp.ones((N,), bool), jnp.zeros((N,), bool), zi, zi,
                   jnp.zeros((N, len(env.TERMS))), key)  # fmt: skip
@@ -505,7 +516,8 @@ class Sim:
         S = unflatten(s.data.qpos, s.data.qvel)
         c_obs = env.command(s.cmd, S[1])
         frame = env.obs_frame(S, s.a_last, c_obs, k_obs)
-        return s._replace(c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)))
+        return s._replace(c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)), raw_frame=frame,
+                          raw_frame_prev=jnp.array(frame, copy=True))  # distinct buffers: compiled collection donates both histories
 
     # ------------------------------------------------------------------ physics
     def contact_stats(self, data):
@@ -552,7 +564,8 @@ class Sim:
         N = self.N
         key, k_reset, k_cmd, k_obs, k_push, k_push_at = jax.random.split(s.key, 6)
         a = action.astype(jnp.float32)
-        target = env.joint_target(a, s.world.bias)
+        executed = env.action_with_delay(a, s.a_last, s.world.act_delay, s.a_last_prev)
+        target = env.joint_target(executed, s.world.bias)
         data, contact, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
         S0, S1 = unflatten(s.data.qpos, s.data.qvel), unflatten(data.qpos, data.qvel)
         t = s.t + 1
@@ -600,7 +613,7 @@ class Sim:
         for i, name in enumerate(TERRAIN_TYPES):
             mask = s.terrain_type == i
             stats[f"terrain_type_{name}"] = (level_after * mask).sum() / jnp.maximum(mask.sum(), 1)
-        s1 = s._replace(data=data, a_last=a, a_ode=a if clean is None else clean.astype(jnp.float32), t=t, was_up=was_up1, ep_sums=ep_sums)
+        s1 = s._replace(data=data, a_last=a, a_last_prev=s.a_last, a_ode=a if clean is None else clean.astype(jnp.float32), t=t, was_up=was_up1, ep_sums=ep_sums)
         if self.course is not None:
             origins = jnp.asarray(self.course.origins)[level_after, s.terrain_type]
             s1 = s1._replace(terrain_origin=origins, terrain_level=level_after)
@@ -615,7 +628,9 @@ class Sim:
         stats["pushes"] = push.sum().astype(jnp.float32)
         S2 = unflatten(s1.data.qpos, s1.data.qvel)
         c_obs = env.command(cmd, S2[1])
-        obs = env.push_frame(s.obs, env.obs_frame(S2, s1.a_last, c_obs, k_obs), done)
-        s2 = s1._replace(obs=obs, cmd=cmd, c_obs=c_obs, key=key)
+        frame = env.obs_frame(S2, s1.a_last, c_obs, k_obs)
+        packet = env.observation_with_delay(s.raw_frame, frame, s.world.obs_delay, done, s.raw_frame_prev)
+        obs = env.push_frame(s.obs, packet, done)
+        s2 = s1._replace(obs=obs, raw_frame=frame, raw_frame_prev=jnp.where(done[:, None], frame, s.raw_frame), cmd=cmd, c_obs=c_obs, key=key)
         return s2, Transition(s.data.qpos, s.data.qvel, target, data.qpos, data.qvel, reward, terminated, timeout & ~terminated, diverged, parts,
                               contact, v.reward_clearance, stats)  # fmt: skip

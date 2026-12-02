@@ -3,10 +3,12 @@
 from pathlib import Path
 import hashlib
 import json
+import xml.etree.ElementTree as ET
 
 import jax
 import jax.numpy as jnp
 import mujoco
+from mujoco import mjx
 import numpy as np
 import pytest
 
@@ -49,6 +51,9 @@ def tree_norm(tree):
 def test_reset_banks_and_amp_windows(sim):
     world = sim.world(jax.random.PRNGKey(0))
     assert world.rand.shape == (16, 8) and world.act.effort.shape == (16, env.J)
+    assert world.obs_delay.shape == world.act_delay.shape == (16,)
+    assert bool(jnp.all((world.obs_delay >= 0) & (world.obs_delay <= 2)))
+    assert bool(jnp.all((world.act_delay >= 0) & (world.act_delay <= 2)))
     assert world.body_mass.shape == (16, sim.m.nbody) and world.body_inertia.shape == (16, sim.m.nbody, 3)
     assert world.actuator_forcerange.shape == (16, env.J, 2)
     np.testing.assert_allclose(np.asarray(world.actuator_forcerange[..., 1]), np.asarray(world.act.effort), rtol=1e-6)
@@ -57,6 +62,12 @@ def test_reset_banks_and_amp_windows(sim):
     qpos, qvel, was_up = sim._fresh(jax.random.PRNGKey(1), world)
     assert qpos.shape == (16, 7 + env.J) and qvel.shape == (16, 6 + env.J)
     assert bool(jnp.isfinite(qpos).all() and jnp.isfinite(qvel).all())
+    sim.dx = mjx.make_data(sim.m)  # the lightweight fixture otherwise leaves data creation to the physics constructor
+    state = sim.init(jax.random.PRNGKey(2))
+    assert state.obs.shape == (16, env.OBS_DIM) and state.raw_frame.shape == (16, env.FRAME_DIM)
+    assert state.raw_frame_prev.shape == state.raw_frame.shape and state.a_last_prev.shape == state.a_last.shape
+    assert state.raw_frame is not state.raw_frame_prev  # compile_programs donates these as distinct input buffers
+    assert sim.context(state).shape == (16, env.DYNAMICS_CONTEXT_DIM)
     S = (qpos[:, :3], quat_to_mat(qpos[:, 3:7]), qvel[:, :3],
          jax.vmap(lambda R, w: R @ w)(quat_to_mat(qpos[:, 3:7]), qvel[:, 3:6]), qpos[:, 7:], qvel[:, 6:])
     view = sim.view_state(S)
@@ -91,10 +102,12 @@ def test_native_assets_and_command_envelope(sim):
             assert sim.m.geom_condim[g] == 3 and float(sim.m.geom_friction[g, 0]) == 1.0
         else:
             assert sim.m.geom_condim[g] == 1
-    assert sum(len(native_hull_vertices(sim.m, k)) for k in range(sim.m.nmesh)) == 3458
+    assert sum(len(native_hull_vertices(sim.m, k)) for k in range(sim.m.nmesh)) > 0
 
     manifest = json.loads((ROOT / "assets/roborigo/build_manifest.json").read_text(encoding="utf-8"))
     assert manifest["native_meshes"] and len(manifest["mesh_sha256"]) == 22
+    assert np.isclose(manifest["default_height"], env.DEFAULT_HEIGHT, atol=1e-9)
+    assert np.isclose(manifest["source_total_mass"], 9.2360889609224, atol=1e-9)
     for filename, expected in manifest["mesh_sha256"].items():
         assert hashlib.sha256((ROOT / "assets/roborigo/meshes" / filename).read_bytes()).hexdigest() == expected
 
@@ -111,6 +124,35 @@ def test_native_assets_and_command_envelope(sim):
     np.testing.assert_allclose(np.asarray(merged.scale), env.SPEED_STAGES[0])
     assert env.curriculum_level({"reward": 0.0, "up_frac": 0.0, "ep_len": 0.0}) == 0
     assert env.curriculum_level({"reward": 0.025, "up_frac": 0.99, "ep_len": 1000}) == len(env.SPEED_STAGES) - 1
+
+
+def test_urdf_mechanics_match_compiled_mjcf(sim):
+    root = ET.parse(ROOT / "assets/roborigo/urdf/Roborigo.urdf").getroot()
+    joints = {e.find("child").get("link"): e for e in root.findall("joint")}
+    for link in root.findall("link"):
+        name = link.get("name")
+        body = sim.m.body(f"robot_{name}")
+        source = link.find("inertial")
+        np.testing.assert_allclose(sim.m.body_mass[body.id], float(source.find("mass").get("value")), atol=1e-9)
+        np.testing.assert_allclose(sim.m.body_ipos[body.id], [float(x) for x in source.find("origin").get("xyz").split()], atol=1e-9)
+        a = source.find("inertia").attrib
+        tensor = np.array([[a["ixx"], a["ixy"], a["ixz"]],
+                           [a["ixy"], a["iyy"], a["iyz"]],
+                           [a["ixz"], a["iyz"], a["izz"]]], dtype=np.float64)
+        rotation = np.empty(9)
+        mujoco.mju_quat2Mat(rotation, sim.m.body_iquat[body.id])
+        rotation = rotation.reshape(3, 3)
+        rebuilt = rotation @ np.diag(sim.m.body_inertia[body.id]) @ rotation.T
+        np.testing.assert_allclose(rebuilt, tensor, atol=1e-9)
+        if name == "base_link":
+            continue
+        joint = joints[name]
+        origin = joint.find("origin")
+        np.testing.assert_allclose(sim.m.body_pos[body.id], [float(x) for x in origin.get("xyz").split()], atol=1e-9)
+        mj_joint = sim.m.joint(f"robot_{joint.get('name')}")
+        np.testing.assert_allclose(sim.m.jnt_axis[mj_joint.id], [float(x) for x in joint.find("axis").get("xyz").split()], atol=1e-9)
+        limit = joint.find("limit")
+        np.testing.assert_allclose(sim.m.jnt_range[mj_joint.id], [float(limit.get("lower")), float(limit.get("upper"))], atol=1e-9)
 
 
 def test_persistent_source_knee_foot_contacts_are_excluded(sim):

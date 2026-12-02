@@ -240,7 +240,9 @@ class RoboRigoRL:
         the state after the physics (a world-model transition), the context, and the flags and reward."""
         cmd = {"vel": s.cmd.vel, "heading": s.cmd.heading, "is_heading": s.cmd.is_heading, "is_standing": s.cmd.is_standing, "time_left": s.cmd.time_left}
         rec = {"s_qpos": tr.qpos, "s_qvel": tr.qvel, "s1_qpos": tr.qpos1, "s1_qvel": tr.qvel1, "target": tr.target, "xi": self.sim.context(s),
-               "bias": s.world.bias, "was_up": s.was_up, "obs": s.obs, "a_last": s.a_last, "a_ode": s.a_ode, "cmd": cmd, "c_obs": s.c_obs,
+               "bias": s.world.bias, "obs_delay": s.world.obs_delay, "act_delay": s.world.act_delay,
+               "was_up": s.was_up, "obs": s.obs, "raw_frame": s.raw_frame, "raw_frame_prev": s.raw_frame_prev,
+               "a_last": s.a_last, "a_last_prev": s.a_last_prev, "a_ode": s.a_ode, "cmd": cmd, "c_obs": s.c_obs,
                "t": s.t, "terrain_origin": s.terrain_origin,
                "done": (tr.terminated | tr.truncated).astype(jnp.float32), "term": tr.terminated.astype(jnp.float32),
                "r": tr.reward}  # fmt: skip
@@ -363,6 +365,7 @@ class RoboRigoRL:
         bf16 = c.mm_bf16 in ("imag", "all")
         S0 = unflatten(start["s_qpos"], start["s_qvel"])
         xi, bias = start["xi"], start["bias"]
+        obs_delay, act_delay = start["obs_delay"], start["act_delay"]
         use_amp, use_critic = amp_st is not None, critic_st is not None
         if use_amp:
             hist_s = unflatten(start["h_qpos"], start["h_qvel"])
@@ -378,11 +381,12 @@ class RoboRigoRL:
             return x.mean() if sample_w is None else (x * sample_w).sum() / wsum
 
         def step(carry, k):
-            S, a_last, a_ode, hist, cmd, c_obs, t, up = carry
+            S, a_last, a_last_prev, a_ode, hist, raw_frame, raw_frame_prev, cmd, c_obs, t, up = carry
             k_o, k_c = jax.random.split(k)
             a = self.act(pi, obs_norm, hist, a_ode, out_bf16=bf16)
             v = sim.view_state(S, start["terrain_origin"], with_terrain=True)
-            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, env.joint_target(a, bias), xi, env.DT, terrain=v.terrain, out_bf16=bf16)
+            executed = env.action_with_delay(a, a_last, act_delay, a_last_prev)
+            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, env.joint_target(executed, bias), xi, env.DT, terrain=v.terrain, out_bf16=bf16)
             v1 = sim.view_state(S1, start["terrain_origin"], with_terrain=True)
             t1 = t + 1
             up1 = up | env.is_up(v1.kin.base_h, S1[1])  # (up: whether the robot had been up before this step, as in the simulator)
@@ -402,15 +406,18 @@ class RoboRigoRL:
                 frame1, gate = jnp.zeros((B, 1)), jnp.zeros((B, 2))
             cmd1 = env.tick(cmd, k_c)
             c1 = env.command(cmd1, S1[1])
-            hist1 = env.push_frame(hist, env.obs_frame(S1, a, c1, k_o))
+            frame = env.obs_frame(S1, a, c1, k_o)
+            packet = env.observation_with_delay(raw_frame, frame, obs_delay, previous2=raw_frame_prev)
+            hist1 = env.push_frame(hist, packet)
             cin1 = self.critic_in(S1, v1.height, a, c1, xi, up1, t1, v1.terrain) if use_critic else zeros[:, None]
-            return (S1, a, a, hist1, cmd1, c1, t1, up1), (r, d, frame1, gate, cin1, recovering.astype(jnp.float32))
+            return (S1, a, a_last, a, hist1, frame, raw_frame, cmd1, c1, t1, up1), (r, d, frame1, gate, cin1, recovering.astype(jnp.float32))
 
         if c.imag_remat == "dots":
             step = jax.checkpoint(step, policy=jax.checkpoint_policies.dots_with_no_batch_dims_saveable)
         elif c.imag_remat == "full":
             step = jax.checkpoint(step)
-        init = (S0, start["a_last"], start["a_ode"], start["obs"], start["cmd"], start["c_obs"], start["t"], start["was_up"] > 0)
+        init = (S0, start["a_last"], start["a_last_prev"], start["a_ode"], start["obs"], start["raw_frame"], start["raw_frame_prev"],
+                start["cmd"], start["c_obs"], start["t"], start["was_up"] > 0)
         _, (r, d, frames, gate, cins, rec) = jax.lax.scan(step, init, keys, unroll=c.imag_unroll)
         if use_amp:
             F = c.amp_frames

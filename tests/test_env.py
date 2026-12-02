@@ -34,6 +34,28 @@ def test_scene():
     assert m.nu == env.J and m.nq == 7 + env.J
     assert tuple(m.joint(m.actuator_trnid[i, 0]).name.removeprefix("robot_").removesuffix("_joint") for i in range(m.nu)) == env.DOF
     assert env.OBS_DIM == 288
+    elbows = [env.DOF.index("left_elbow_pitch"), env.DOF.index("right_elbow_pitch")]
+    np.testing.assert_allclose(env.DEFAULT_Q[elbows], [-0.60, 0.60])
+
+
+def test_action_and_observation_delay_contract():
+    action = jnp.ones((3, env.J))
+    previous = 2 * jnp.ones((3, env.J))
+    previous2 = 3 * jnp.ones((3, env.J))
+    executed = env.action_with_delay(action, previous, jnp.asarray([0, 1, 2]), previous2)
+    for row, value in enumerate((1, 2, 3)):
+        np.testing.assert_array_equal(np.asarray(executed[row]), value * np.ones(env.J))
+
+    previous = 5 * jnp.ones((3, env.FRAME_DIM))
+    previous2 = 3 * jnp.ones((3, env.FRAME_DIM))
+    frame = 7 * jnp.ones((3, env.FRAME_DIM))
+    packet = env.observation_with_delay(previous, frame, jnp.asarray([0, 1, 2]), previous2=previous2)
+    for row, value in enumerate((7, 5, 3)):
+        np.testing.assert_array_equal(np.asarray(packet[row]), value * np.ones(env.FRAME_DIM))
+    reset = env.observation_with_delay(previous[:2], frame[:2], jnp.asarray([2, 2]), jnp.asarray([True, False]), previous2[:2])
+    np.testing.assert_array_equal(np.asarray(reset[0]), 7 * np.ones(env.FRAME_DIM))
+    np.testing.assert_array_equal(np.asarray(reset[1]), 3 * np.ones(env.FRAME_DIM))
+    assert env.OBS_DIM == 288
 
 
 def test_actuator_matches_mujoco():
@@ -92,7 +114,7 @@ def test_default_pose_stands_on_the_floor():
     from roborigo_rl_jax.rot import mv3
 
     z = np.asarray((P[0, frame] + mv3(R[0, frame], local))[:, 2]) - radius
-    assert abs(z.min()) < 0.03, z.min()  # the soles touch the floor within a few cm
+    assert abs(z.min()) < 0.001, z.min()  # the new URDF soles align with the recomputed default height
 
 
 def test_rewards_and_amp_frame_shapes():

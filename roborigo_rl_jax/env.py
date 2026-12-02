@@ -72,15 +72,15 @@ STATIC_FRICTION_SCALE = (0.90, 1.10)
 DYNAMIC_FRICTION_SCALE = (0.90, 1.10)
 KP_SCALE = (0.95, 1.05)
 KD_SCALE = (0.95, 1.05)
-DYNAMICS_CONTEXT_DIM = 12  # foot mu, torso CoM xyz, and the eight scales above
+DYNAMICS_CONTEXT_DIM = 14  # foot mu, torso CoM xyz, eight scales, and two normalized delay-step values
 
 _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.30, "left_ankle_pitch": -0.20,
             "left_ankle_roll": 0.025, "right_thigh_pitch": 0.10, "right_thigh_roll": 0.02, "right_knee": -0.30,
             "right_ankle_pitch": 0.20, "right_ankle_roll": -0.025, "left_arm_pitch": -0.15, "left_arm_roll": 0.05,
-            "left_elbow_pitch": 0.60, "right_arm_pitch": 0.15, "right_arm_roll": -0.05,
-            "right_elbow_pitch": -0.60}
+            "left_elbow_pitch": -0.60, "right_arm_pitch": 0.15, "right_arm_roll": -0.05,
+            "right_elbow_pitch": 0.60}
 DEFAULT_Q = np.asarray([_DEFAULT.get(n, 0.0) for n in DOF], np.float32)
-DEFAULT_HEIGHT = 0.3617  # base_link height of the authoritative standing keyframe
+DEFAULT_HEIGHT = 0.38018480287871786  # sole-aligned base height of the new URDF at DEFAULT_Q
 SOFT_LIMIT = 0.9  # soft joint limits: this share of each joint's range, around its middle
 # Standing uses the measured keyframe tolerance; locomotion uses a looser mjlab-style variable-posture tolerance.
 POSTURE_STD = np.asarray([0.25 if _group(n) == "leg" else 0.45 for n in DOF], np.float32)
@@ -138,7 +138,7 @@ def actuator_ctrl(q, qd, target, p=None):
 CMD_RANGE = np.asarray([[-0.8, 0.8], [-0.6, 0.6], [-0.8, 0.8]], np.float32)  # vx/vy (m/s), yaw rate (rad/s)
 # Speed curriculum multipliers for vx, vy, wz. The final row keeps the actuator/footstep-safe command envelope above.
 SPEED_STAGES = np.asarray([[0.35, 0.25, 0.35], [0.65, 0.45, 0.65], [0.85, 0.55, 0.85], [1.0, 1.0, 1.0]], np.float32)
-# Conservative terrain caps derived from standing height 0.3617 m, 4 cm swing clearance and the short leg links.
+# Conservative terrain caps derived from the new URDF's standing height, 4 cm swing clearance and the short leg links.
 # These are the intended physical limits; the current Warp/world-model flat-ground build exposes them as stage metadata.
 TERRAIN_CAPS = {"noise_height": 0.02, "noise_wavelength": 0.30, "box_height": 0.05, "box_size": (0.08, 0.08),
                 "stair_height": 0.04, "stair_tread": 0.15, "slope_deg": 10.0}
@@ -242,12 +242,27 @@ def push_frame(hist, frame, fresh=None):
     return jnp.where(fresh[:, None], jnp.tile(frame, (1, HIST)), rolled)
 
 
+def action_with_delay(action, previous, delay, previous2=None):
+    """Select the current, one-step-old or two-step-old request independently in each environment."""
+    older = previous if previous2 is None else previous2
+    d = jnp.asarray(delay)[:, None]
+    return jnp.where(d == 0, action, jnp.where(d == 1, previous, older))
+
+
+def observation_with_delay(previous_frame, frame, delay, reset=None, previous2=None):
+    """Select a current, 20 ms or 40 ms packet; resets always backfill from the new episode's current frame."""
+    older = previous_frame if previous2 is None else previous2
+    d = jnp.asarray(delay)[:, None]
+    packet = jnp.where(d == 0, frame, jnp.where(d == 1, previous_frame, older))
+    return packet if reset is None else jnp.where(reset[:, None], frame, packet)
+
+
 # ------------------------------------------------------------------ terminations and get-up recovery
 # A robot that is up (or has been up in this episode) is ended by a net contact force above 1 N on a termination body. A robot that
 # starts down (a get-up reset) is not ended by contact, is given GETUP_S to rise, and is penalized for being low and tilted until it has
 # been up.
-# Preserve upstream InstantAMP's height thresholds relative to each robot's standing base height: RoboRigo is 0.3617 m versus G1's 0.78 m.
-UP_HEIGHT, UP_TILT = 0.6 * DEFAULT_HEIGHT / 0.78, 0.3  # "up": base height and tilt; about 0.278 m and 45 degrees
+# Height thresholds scale with the active robot model's default standing height.
+UP_HEIGHT, UP_TILT = 0.6 * DEFAULT_HEIGHT / 0.78, 0.3  # "up": base height and tilt; about 0.292 m and 45 degrees
 GETUP_S = 5.0
 GETUP_STEPS = int(GETUP_S / DT)
 CONTACT_FORCE = 1.0  # N
@@ -294,7 +309,7 @@ TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = 0.25  # std (m/s) of the linear tracking kernel
 TRACK_ANG_STD = 0.5  # std (rad/s) of the yaw-rate part of the angular tracking kernel
 FOOT_CLEARANCE = 0.04  # m, original base swing target; the course adds its difficulty-scaled obstacle height
-RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as RoboRigo RL JAX, about 0.347 m
+RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as RoboRigo RL JAX, about 0.366 m
 
 
 class Kin(NamedTuple):
@@ -354,6 +369,8 @@ def weighted(terms):
 FOOT_FRICTION = (0.3, 1.2)  # one value shared by the foot geoms of an env
 N_FOOT_GEOMS = 2  # one native ankle-roll collision mesh per foot
 ENCODER_BIAS = 0.015  # +- rad per joint
+OBS_DELAY_STEPS = (0, 2)  # fixed per environment: 0, 20 or 40 ms at the 50 Hz control rate
+ACT_DELAY_STEPS = (0, 2)  # independent per-environment execution delay over the same three steps
 TORSO_COM = (0.025, 0.025, 0.03)  # +- m added to torso_link's CoM
 FOOT_CONTACT_H, FOOT_CONTACT_SOFT = 0.001, 0.001  # imagination: a foot whose lowest sole point is within 1 mm of the floor touches it
 SELF_FORCE = 10.0  # N: a self-contact above this counts
