@@ -372,7 +372,9 @@ class Sim:
         coll_pts = points(self.coll_local, self.coll_frame)
         soles = sole_pts[..., 2] - self.sole_radius
         clearance = coll_pts[..., 2] - self.coll_radius
-        if terrain_origin is None:
+        # Flat task: the floor is the only support surface, so every terrain query is skipped.
+        flat = terrain_origin is None or self.course is None
+        if flat:
             base_h, reward_soles, reward_clearance = p[..., 2], soles, clearance
         else:
             base_h = p[..., 2] - self.support_height(p[..., :2], terrain_origin)
@@ -381,13 +383,13 @@ class Sim:
         n = self.foot_point_counts[0]
         foot_z = jnp.stack([soles[..., :n].min(-1), soles[..., n:].min(-1)], -1)
         foot_xy = P[..., 1:3, :2]
-        if terrain_origin is None:
+        if flat:
             foot_h = foot_z
             swing_target = jnp.full(foot_z.shape, env.FOOT_CLEARANCE, jnp.float32)
         else:
             foot_h, swing_target = self.swing_geometry(p[..., :2], foot_xy, foot_z, foot_v, terrain_origin)
         kin = env.Kin(Rs[..., 0, :, :], V[..., 0, :], W[..., 0, :], foot_v, foot_h, base_h)
-        if with_terrain and terrain_origin is not None and self.terrain_dim:
+        if with_terrain and not flat and self.terrain_dim:
             terrain = self.terrain_features(p, R, P[..., 1:3, :], Rs[..., 1:3, :, :], terrain_origin)
         else:
             terrain = jnp.zeros((*p.shape[:-1], self.terrain_dim), jnp.float32)
