@@ -1,4 +1,4 @@
-"""RoboRigo flat-ground velocity-tracking environment configuration."""
+"""Roborigo flat-ground velocity-tracking environment configuration."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from roborigo_rl_mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_
 
 
 def roborigo_flat_velocity_env_cfg(play: bool = False, use_imu: bool = True) -> ManagerBasedRlEnvCfg:
-  """Create a simple flat-ground velocity task for the RoboRigo nqj13 robot.
+  """Create a simple flat-ground velocity task for the Roborigo nqj13 robot.
 
   ``use_imu=True`` uses ``robot/imu_ang_vel`` for the actor and
   ``robot/imu_lin_vel`` for the critic.  ``use_imu=False`` reproduces the old
@@ -26,7 +26,7 @@ def roborigo_flat_velocity_env_cfg(play: bool = False, use_imu: bool = True) -> 
   trained before the IMU asset was added.
   """
   cfg = make_velocity_env_cfg()
-  # The full-body RoboRigo mesh has more simultaneous contacts than the generic
+  # The full-body Roborigo mesh has more simultaneous contacts than the generic
   # velocity defaults; leave enough room for MuJoCo-Warp's contact buffer.
   cfg.sim.nconmax = 128
   cfg.sim.njmax = 512
@@ -60,7 +60,7 @@ def roborigo_flat_velocity_env_cfg(play: bool = False, use_imu: bool = True) -> 
 
   twist = cfg.commands["twist"]
   assert isinstance(twist, UniformVelocityCommandCfg)
-  # Full omnidirectional command space, scaled for RoboRigo's smaller body.
+  # Full omnidirectional command space, scaled for Roborigo's smaller body.
   twist.heading_command = False
   twist.ranges.heading = None
   twist.rel_standing_envs = 0.10

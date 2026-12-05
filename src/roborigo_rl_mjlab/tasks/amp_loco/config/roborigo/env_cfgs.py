@@ -1,7 +1,7 @@
-"""RoboRigo omnidirectional AMP locomotion configuration.
+"""Roborigo omnidirectional AMP locomotion configuration.
 
 The AMP algorithm and env recipe are shared (ported from DroidUpE1_mjlab);
-robot-dependent dimensions and names live here. RoboRigo has 21 actions and the
+robot-dependent dimensions and names live here. Roborigo has 21 actions and the
 motion files contain 22 robot bodies (the MuJoCo ``world`` body is excluded).
 """
 
@@ -21,17 +21,17 @@ from roborigo_rl_mjlab.tasks.amp_loco.amp_env_cfg import make_amp_env_cfg
 
 # Omnidirectional AMP expert data (stand / walk / run / side / turn).
 MOTION_DIR = SRC_PATH / "assets" / "motions" / "roborigo" / "amp_omni"
-# 2026-10-23 re-export of the same 14 clips through the current RoboRigo retarget
+# 2026-10-23 re-export of the same 14 clips through the current Roborigo retarget
 # pipeline (full-body ground / self-collision / hand support constraints).
 MOTION_DIR_UNIFIED = SRC_PATH / "assets" / "motions" / "roborigo" / "amp_omni_20261023"
-# Fall-and-get-up expert data. RoboRigo-native clips only; the six Edu3 clips that
+# Fall-and-get-up expert data. Roborigo-native clips only; the six Edu3 clips that
 # previously lived here are archived under assets/motions/edu3_legacy/.
 RECOVERY_DIR = SRC_PATH / "assets" / "motions" / "roborigo" / "amp_recovery_roborigo_20261023"
 ROBORIGO_AMP_TRAIN_NUM_ENVS = 4096
 ROBORIGO_AMP_PLAY_NUM_ENVS = 1
 
-# Same useful subset as the existing RoboRigo tracking task. This is deliberately
-# not the G1 list: RoboRigo has different links, proportions, and 21 actions.
+# Same useful subset as the existing Roborigo tracking task. This is deliberately
+# not the G1 list: Roborigo has different links, proportions, and 21 actions.
 ROBORIGO_AMP_BODY_NAMES = (
   "base_link",
   "left_thigh_roll_link", "left_knee_link", "left_ankle_roll_link",
@@ -44,7 +44,7 @@ ROBORIGO_AMP_ANCHOR = "torso_link"
 
 
 def _set_body_terms(cfg: ManagerBasedRlEnvCfg) -> None:
-  """Bind body-relative observations to RoboRigo's actual MJCF bodies."""
+  """Bind body-relative observations to Roborigo's actual MJCF bodies."""
   for group_name in ("critic", "amp"):
     terms = cfg.observations[group_name].terms
     terms["body_pos_b"].params["anchor_cfg"].body_names = (ROBORIGO_AMP_ANCHOR,)
@@ -59,7 +59,7 @@ def _set_body_terms(cfg: ManagerBasedRlEnvCfg) -> None:
 
 
 def roborigo_amp_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Create the flat-ground RoboRigo omnidirectional AMP task."""
+  """Create the flat-ground Roborigo omnidirectional AMP task."""
   cfg = make_amp_env_cfg()
 
   # 0-2 control-step action latency in training (matches the E1 recipe);
@@ -97,7 +97,7 @@ def roborigo_amp_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
 
 def roborigo_amp_recovery_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Unified walk/run + fall-recovery RoboRigo AMP task (AMP_mjlab recipe).
+  """Unified walk/run + fall-recovery Roborigo AMP task (AMP_mjlab recipe).
 
   Differences from the plain flat task:
   - Resets come from motion frames instead of the default spawn; a fraction
@@ -147,9 +147,9 @@ def roborigo_amp_recovery_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       # rl_cfg, so get-up learning begins exactly when the style signal does.
       "delay_warmup_env_steps": 2000 * 24,
       "recovery_motion_penalty_scale": 0.0,
-      # RoboRigo get-up clips start from a fall and end standing. Sampling the
+      # Roborigo get-up clips start from a fall and end standing. Sampling the
       # final standing tail as a recovery reset teaches nothing, so keep only
-      # frames below the standing root height (RoboRigo home root z ~= 0.36 m).
+      # frames below the standing root height (Roborigo home root z ~= 0.36 m).
       "recovery_frame_max_height": 0.30,
     },
   )

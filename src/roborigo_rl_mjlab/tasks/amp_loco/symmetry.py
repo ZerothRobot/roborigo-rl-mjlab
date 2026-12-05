@@ -1,16 +1,16 @@
-"""Left-right policy symmetry for the RoboRigo amp_loco observation layout.
+"""Left-right policy symmetry for the Roborigo amp_loco observation layout.
 
 mjlab stacks observations per *term*, not per frame: every term contributes
 ``history_length`` flattened frames (oldest → newest) and terms are
 concatenated in config order. That differs from DroidUpE1's whole-frame
-layout, so the mirror functions here are rewritten for the RoboRigo blocks.
+layout, so the mirror functions here are rewritten for the Roborigo blocks.
 
 Sagittal reflection M = diag(1, -1, 1):
 
 - angular velocity transforms with signs (-1, +1, -1) (axial vector);
 - vectors transform with (+1, -1, +1) (gravity, linear velocity, position);
 - commands transform with (+1, -1, -1) (vy and yaw flip);
-- joints swap left/right. RoboRigo's right-side joint axes equal the mirrored
+- joints swap left/right. Roborigo's right-side joint axes equal the mirrored
   left axes (``a' = M a``), and conjugating a rotation by a reflection
   negates its angle (``M R(a, q) M = R(Ma, -q)``), so *every* joint flips
   sign under the swap. The default home pose and per-pattern action scales
@@ -123,7 +123,7 @@ def data_augmentation_func(
   Returns ``(obs_aug, actions_aug)`` with the batch doubled along dim 0;
   the first half is the original input.
   """
-  del env  # The RoboRigo layout is static; no env-specific resolution needed.
+  del env  # The Roborigo layout is static; no env-specific resolution needed.
   obs_aug = None
   if obs is not None:
     mirror = _mirror_critic if obs_type == "critic" else _mirror_actor

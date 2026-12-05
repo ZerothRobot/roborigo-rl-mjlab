@@ -115,7 +115,7 @@ class DefaultViserPlayViewer(ViserPlayViewer):
           if self._active_baseline is not None
           else titles[0]
         ),
-        hint="已收藏的 RoboRigo SOTA 检查点；选择后点击 Load 热切换，无需重启。",
+        hint="已收藏的 Roborigo SOTA 检查点；选择后点击 Load 热切换，无需重启。",
       )
       self._baseline_info = self._server.gui.add_html(self._baseline_status_html())
       load_button = self._server.gui.add_button("Load", icon=viser.Icon.UPLOAD)

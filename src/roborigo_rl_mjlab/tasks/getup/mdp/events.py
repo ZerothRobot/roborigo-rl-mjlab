@@ -1,4 +1,4 @@
-"""Reset helpers for the no-AMP RoboRigo get-up task."""
+"""Reset helpers for the no-AMP Roborigo get-up task."""
 from __future__ import annotations
 
 import torch

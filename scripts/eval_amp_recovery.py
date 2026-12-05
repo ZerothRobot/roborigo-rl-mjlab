@@ -1,4 +1,4 @@
-"""Evaluate an RoboRigo AMP checkpoint on recovery and velocity tracking.
+"""Evaluate an Roborigo AMP checkpoint on recovery and velocity tracking.
 
 Recovery mode resets every env from a fallen/get-up frame and measures whether
 the policy reaches a supported stand within the 500-step (10 s) delay window.
@@ -24,13 +24,13 @@ from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
 
-import roborigo_rl_mjlab.tasks  # noqa: F401  (registers RoboRigo tasks)
+import roborigo_rl_mjlab.tasks  # noqa: F401  (registers Roborigo tasks)
 
 
 @dataclass(frozen=True)
 class EvalConfig:
     checkpoint_file: Path
-    task: str = "RoboRigo-AMP-Flat-Recovery"
+    task: str = "Roborigo-AMP-Flat-Recovery"
     mode: str = "recovery"  # recovery | tracking
     num_envs: int = 64
     max_steps: int = 500

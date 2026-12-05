@@ -24,7 +24,7 @@ def illegal_contact(
 
 
 def supported_stand(env: ManagerBasedRlEnv, stand_z: float = 0.35) -> torch.Tensor:
-    """Same support criterion as the fixed-window RoboRigo recovery benchmark."""
+    """Same support criterion as the fixed-window Roborigo recovery benchmark."""
     robot = env.scene["robot"]
     torso = robot.find_bodies("torso_link")[0][0]
     q = robot.data.body_link_quat_w[:, torso]

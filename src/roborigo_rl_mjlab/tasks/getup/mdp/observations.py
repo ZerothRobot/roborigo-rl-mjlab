@@ -1,4 +1,4 @@
-"""起身任务的观测项（单一 RoboRigo 起身任务）。"""
+"""起身任务的观测项（单一 Roborigo 起身任务）。"""
 
 from __future__ import annotations
 

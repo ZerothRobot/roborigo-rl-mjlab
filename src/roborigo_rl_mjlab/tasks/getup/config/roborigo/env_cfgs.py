@@ -1,6 +1,6 @@
-"""RoboRigo no-AMP get-up environment —— 单一 get-up 任务。
+"""Roborigo no-AMP get-up environment —— 单一 get-up 任务。
 
-配方取自原 ``RoboRigo-GetUp-PPO-Progress``（产出 SOTA 检查点的那一支）：复用平地速度
+配方取自原 ``Roborigo-GetUp-PPO-Progress``（产出 SOTA 检查点的那一支）：复用平地速度
 任务的机器人/物理/启动域随机化，把复位改成随机躺倒姿，奖励改为
 「势差抬升 + 平滑引导 + 严格成功判据」。
 
@@ -87,7 +87,7 @@ def _getup_base_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
 
 def roborigo_getup_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """RoboRigo 起身任务（唯一对外入口）：基座 + progress 的观测与奖励配方。"""
+  """Roborigo 起身任务（唯一对外入口）：基座 + progress 的观测与奖励配方。"""
   cfg = _getup_base_env_cfg(play=play)
 
   for group_name in ("actor", "critic"):

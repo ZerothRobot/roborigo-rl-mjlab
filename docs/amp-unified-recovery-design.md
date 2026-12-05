@@ -2,21 +2,21 @@
 
 ## 目标
 
-在 `RoboRigo-AMP-Flat-Recovery` 上实现"全向行走 + 跌倒自起"统一 AMP 策略。首轮目标是让
-恢复分支使用正确的 RoboRigo 数据，排除此前统一策略失败的数据来源问题；算法框架、奖励与
+在 `Roborigo-AMP-Flat-Recovery` 上实现"全向行走 + 跌倒自起"统一 AMP 策略。首轮目标是让
+恢复分支使用正确的 Roborigo 数据，排除此前统一策略失败的数据来源问题；算法框架、奖励与
 延迟 reset 配方沿用现有实现，不重写 AMP。
 
 ## 数据审计结论
 
 | 数据 | 结论 |
 |---|---|
-| 旧 `amp_recovery/fallAndGetUp_1..6.npz` | 与 `/home/zero/Edu3/rl_mjlab/.../amp_recovery/` 同名文件 **MD5 完全一致**，是 Edu3 机器人数据；根高约 0.50–0.51 m，RoboRigo 站立根高约 0.36–0.39 m |
+| 旧 `amp_recovery/fallAndGetUp_1..6.npz` | 与 `/home/zero/Edu3/rl_mjlab/.../amp_recovery/` 同名文件 **MD5 完全一致**，是 Edu3 机器人数据；根高约 0.50–0.51 m，Roborigo 站立根高约 0.36–0.39 m |
 | 旧 `amp_omni/*.npz` | 由 `roborigo-retarget` 的 `walk_roborigo.csv` 等导出（帧数/关节/机体逐项一致）；但 CSV 生成于 2026-10-16，早于本轮全身约束，且源帧（50/60/100 Hz）被统一标成 `fps=30` 而未重采样 |
 | 新跌倒自起 | `amp_fallAndGetUp1_subject1_from_g1_optimized_roborigo.csv`，2575 帧、50 Hz、21 关节、28 列；含约 8 个 fall→getup 周期 |
 
 ### 行走数据重导出效果
 
-同一批 E1 源动作经当前 RoboRigo 重定向管线重导出后，可视网格对地穿透：
+同一批 E1 源动作经当前 Roborigo 重定向管线重导出后，可视网格对地穿透：
 
 | 片段 | 旧最大穿透 | 旧 >5 mm 帧 | 新最大穿透 | 新 >5 mm 帧 |
 |---|---:|---:|---:|---:|
@@ -78,7 +78,7 @@ assets/motions/
 
 | 项目 | 值 |
 |---|---|
-| 命令 | `python scripts/train.py RoboRigo-AMP-Flat-Recovery --env.scene.num-envs 4096 --agent.max-iterations 20000 --agent.save-interval 500 --gpu-ids '[0]'` |
+| 命令 | `python scripts/train.py Roborigo-AMP-Flat-Recovery --env.scene.num-envs 4096 --agent.max-iterations 20000 --agent.save-interval 500 --gpu-ids '[0]'` |
 | 日志 | `logs/amp_recovery_4096x20000.log` |
 | 运行目录 | `logs/rsl_rl/roborigo_amp_recovery/2026-10-23_12-49-30/` |
 | smoke | 4 环境 × 1 轮通过；14 段行走 + 8 段恢复加载正常 |

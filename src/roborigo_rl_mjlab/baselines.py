@@ -1,4 +1,4 @@
-"""RoboRigo baseline checkpoint registry.
+"""Roborigo baseline checkpoint registry.
 
 A *baseline* is a curated, named checkpoint that serves as the reference
 ("SOTA") model for its task.  Baselines are consumed by ``scripts/play.py``:
@@ -135,9 +135,9 @@ def sync_baselines(
 
 
 # ---------------------------------------------------------------------------
-# RoboRigo SOTA 检查点（效果展示线）。
+# Roborigo SOTA 检查点（效果展示线）。
 #
-# 当前仅登记 1 条：平地全向 AMP 行走（RoboRigo-AMP-Flat）。它按现行执行器参数训练
+# 当前仅登记 1 条：平地全向 AMP 行走（Roborigo-AMP-Flat）。它按现行执行器参数训练
 # （腿 25 N·m、髋侧摆/偏航与躯干 10 N·m、踝 10 N·m，取值来自 roborigo-description），
 # 因此其评测结论与当前仿真、实机力矩一致。
 #
@@ -150,8 +150,8 @@ def sync_baselines(
 
 register_baseline(Baseline(
   key="roborigo-amp-walk-sota",
-  title="RoboRigo SOTA: AMP 全向行走 (RoboRigo-AMP-Flat)",
-  task_id="RoboRigo-AMP-Flat",
+  title="Roborigo SOTA: AMP 全向行走 (Roborigo-AMP-Flat)",
+  task_id="Roborigo-AMP-Flat",
   checkpoint="baselines/roborigo_amp_walk_sota/model_18000.pt",
   iteration=18000,
   log_path=(

@@ -1,4 +1,4 @@
-"""Curriculum terms for the RoboRigo AMP locomotion task.
+"""Curriculum terms for the Roborigo AMP locomotion task.
 
 Ported from DroidUpE1_mjlab ``src/tasks/amp/mdp/curriculums.py``: expands the
 ``UniformVelocityCommand`` ranges at fixed environment-step thresholds so the

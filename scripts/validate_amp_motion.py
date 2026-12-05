@@ -1,9 +1,9 @@
-"""Validate RoboRigo AMP motion npz files before training.
+"""Validate Roborigo AMP motion npz files before training.
 
 Checks metadata, shapes, finite values, quaternion norms, joint limits and the
 joint_vel/fps consistency. Missing ``joint_names``/``body_names`` is an error by
 default so foreign-robot data (e.g. the archived Edu3 recovery clips) cannot be
-silently mixed into RoboRigo training.
+silently mixed into Roborigo training.
 
 Usage:
     python scripts/validate_amp_motion.py \
@@ -36,7 +36,7 @@ REQUIRED_KEYS = (
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Validate RoboRigo AMP npz motion files.")
+    parser = argparse.ArgumentParser(description="Validate Roborigo AMP npz motion files.")
     parser.add_argument("paths", nargs="+", type=Path, help="npz 文件或目录")
     parser.add_argument("--robot-xml", type=Path, default=DEFAULT_XML)
     parser.add_argument("--allow-missing-names", action="store_true")
@@ -136,18 +136,18 @@ def validate(
         else:
             names = [str(value) for value in data["joint_names"]]
             if names != joints:
-                errors.append("joint_names do not match RoboRigo order")
+                errors.append("joint_names do not match Roborigo order")
         if "body_names" not in data:
             errors.append("missing body_names")
         else:
             names = [str(value) for value in data["body_names"]]
             unknown = [name for name in names if name not in bodies]
             if unknown:
-                errors.append(f"body_names not in RoboRigo model: {unknown[:3]}")
+                errors.append(f"body_names not in Roborigo model: {unknown[:3]}")
 
     if joint_pos.ndim == 2 and joint_pos.shape[1] == len(joints) and len(joint_pos) > 1:
         if np.any(joint_pos < lower - 1e-3) or np.any(joint_pos > upper + 1e-3):
-            errors.append("joint_pos outside RoboRigo joint limits")
+            errors.append("joint_pos outside Roborigo joint limits")
         expected_vel = np.gradient(joint_pos, 1.0 / fps, axis=0)
         residual = float(np.abs(joint_vel - expected_vel).max())
         if residual > joint_vel_tolerance:

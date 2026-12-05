@@ -1,6 +1,6 @@
-# RoboRigo SOTA Baselines（效果展示线）
+# Roborigo SOTA Baselines（效果展示线）
 
-本目录存放 **RoboRigo 任务的 SOTA 参考检查点副本**，供
+本目录存放 **Roborigo 任务的 SOTA 参考检查点副本**，供
 [`scripts/play.py`](../scripts/play.py) 快速播放 / Viser 查看。
 
 - 每个子目录一个任务族（`baselines/<key>/`），其中 `model_*.pt` 即
@@ -16,11 +16,11 @@
 
 | key | 任务 (task_id) | iter | 模型副本 |
 | --- | --- | --- | --- |
-| `roborigo-amp-walk-sota` | `RoboRigo-AMP-Flat` | 18000 | `roborigo_amp_walk_sota/model_18000.pt` |
+| `roborigo-amp-walk-sota` | `Roborigo-AMP-Flat` | 18000 | `roborigo_amp_walk_sota/model_18000.pt` |
 
 ## 说明
 
-- **AMP 全向行走**（`RoboRigo-AMP-Flat`）：4096 环境训练 20000 轮，每 500 轮保存。
+- **AMP 全向行走**（`Roborigo-AMP-Flat`）：4096 环境训练 20000 轮，每 500 轮保存。
   配方为**风格奖励退火**（lerp=1.0 至 iter 2000，2000-2500 线性退至 0.85）。
 - **选择规则**：候选取自该次训练的 14000–19999 轮，按固定协议评测（128 环境 ×
   2500 步、确定性策略、关闭观测噪声），先比摔倒次数、再比跟踪误差。18000 轮在

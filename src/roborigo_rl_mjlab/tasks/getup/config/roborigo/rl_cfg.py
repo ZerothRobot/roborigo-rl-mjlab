@@ -1,4 +1,4 @@
-"""PPO runner for the RoboRigo no-AMP get-up task.
+"""PPO runner for the Roborigo no-AMP get-up task.
 
 超参沿用原 ``getup_progress`` 变体（产出 SOTA 检查点的那一支）：网络 512-256-128
 ELU、自适应 KL、5000 次迭代。原变体里那个带日期的 ``run_name`` 标签未保留。

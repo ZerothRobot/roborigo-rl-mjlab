@@ -1,4 +1,4 @@
-"""RoboRigo-specific AMP PPO configuration."""
+"""Roborigo-specific AMP PPO configuration."""
 
 from dataclasses import dataclass, field
 
@@ -36,7 +36,7 @@ class RslRlAmpRunnerCfg(RslRlOnPolicyRunnerCfg):
   amp_motion_files: str | tuple[str, ...] = ""
   amp_num_preload_transitions: int = 200000
   amp_task_reward_lerp: float = 0.7
-  # Style annealing (RoboRigo standing fix): hold lerp=1.0 (pure task reward)
+  # Style annealing (Roborigo standing fix): hold lerp=1.0 (pure task reward)
   # for the first anneal_start_iter iterations, then anneal linearly to
   # amp_task_reward_lerp over anneal_iters. 0 disables the schedule (fixed
   # lerp from iteration 0).
@@ -121,7 +121,7 @@ def roborigo_amp_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
     save_interval=100,
     num_steps_per_env=24,
     max_iterations=30000,
-    # AMP style-reward balance. The anneal schedule is the VALIDATED RoboRigo
+    # AMP style-reward balance. The anneal schedule is the VALIDATED Roborigo
     # recipe (2026-09 campaign): hold pure task reward (lerp=1.0) for the
     # first 2000 iterations so walking is established, then anneal to 0.85 —
     # a fixed lerp from iteration 0 anchors the policy in the standing basin
@@ -144,7 +144,7 @@ def roborigo_amp_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
 
 
 # Discovery order across the multi-path loader: the re-exported amp_omni's 14
-# clips sorted by name, then the 8 RoboRigo get-up episodes sorted by name.
+# clips sorted by name, then the 8 Roborigo get-up episodes sorted by name.
 _ROBORIGO_AMP_LABELS = (
   "run", "run",
   "side", "side", "side", "side",
@@ -213,7 +213,7 @@ def roborigo_amp_recovery_ppo_runner_cfg() -> RslRlAmpRunnerCfg:
     amp_num_preload_transitions=200000,
     amp_task_reward_lerp=0.85,
     # Same hold as the validated walk-only recipe (2000): locomotion must be
-    # established before the style term participates (RoboRigo anchoring lesson).
+    # established before the style term participates (Roborigo anchoring lesson).
     # Recovery spawns and delayed termination remain disabled during the hold.
     # Recovery starts at iteration 2000 alongside style annealing.
     amp_task_reward_lerp_anneal_start_iter=2000,

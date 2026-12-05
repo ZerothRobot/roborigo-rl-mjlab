@@ -1,4 +1,4 @@
-"""RoboRigo BeyondMimic walking task configuration."""
+"""Roborigo BeyondMimic walking task configuration."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def roborigo_flat_tracking_env_cfg(
   motion_file: str | None = None,
 ) -> ManagerBasedRlEnvCfg:
   cfg = make_tracking_env_cfg()
-  # RoboRigo has more self-contact pairs than the generic tracking default.
+  # Roborigo has more self-contact pairs than the generic tracking default.
   # Let MuJoCo-Warp size the contact buffer from the compiled model.
   cfg.sim.nconmax = 128
   cfg.sim.njmax = 512
@@ -73,7 +73,7 @@ def roborigo_flat_tracking_env_cfg(
   cfg.terminations["ee_body_pos"].params["threshold"] = 0.35
   # Track the complete anchor position.  The generic tracking termination is
   # intentionally z-only, but that lets the policy drift in x/y while keeping
-  # a plausible local pose.  RoboRigo playback showed exactly that failure mode.
+  # a plausible local pose.  Roborigo playback showed exactly that failure mode.
   cfg.terminations["anchor_pos"].func = mdp.bad_anchor_pos
   cfg.terminations["anchor_pos"].params["threshold"] = 0.75
   cfg.terminations["anchor_ori"].params["threshold"] = 0.90
@@ -81,7 +81,7 @@ def roborigo_flat_tracking_env_cfg(
   cfg.viewer.distance = 1.8
   cfg.viewer.elevation = -10.0
 
-  # Match the RoboRigo BeyondMimic reward balance from Zeroth-Mini.
+  # Match the Roborigo BeyondMimic reward balance from Zeroth-Mini.
   cfg.rewards["motion_global_root_pos"].weight = 2.0
   cfg.rewards["motion_global_root_pos"].params["std"] = 0.50
   cfg.rewards["motion_global_root_ori"].weight = 1.0

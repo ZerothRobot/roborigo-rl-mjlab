@@ -1,4 +1,4 @@
-"""起身任务的奖励项（单一 RoboRigo 起身任务 = 原 progress 配方）。
+"""起身任务的奖励项（单一 Roborigo 起身任务 = 原 progress 配方）。
 
 判据类（uprightness / stable_stand / motion_penalty）来自原基线任务，
 引导类（GetUpHeightProgress / guide_* / stand_pose_*）来自原 progress 变体。

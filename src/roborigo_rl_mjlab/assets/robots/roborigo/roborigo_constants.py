@@ -1,4 +1,4 @@
-"""MJLab configuration for the RoboRigo trainable full-body asset."""
+"""MJLab configuration for the Roborigo trainable full-body asset."""
 
 from copy import deepcopy
 from pathlib import Path
@@ -122,7 +122,7 @@ ROBORIGO_ARTICULATION = EntityArticulationInfoCfg(
 def get_roborigo_robot_cfg(
   action_delay_range: tuple[int, int] = (0, 0),
 ) -> EntityCfg:
-  """Build the RoboRigo entity cfg, optionally with per-actuator action delay.
+  """Build the Roborigo entity cfg, optionally with per-actuator action delay.
 
   ``action_delay_range`` is in decimated control steps (mirrors the E1
   recipe: training uses ``(0, 2)``, play ``(0, 0)``). It is converted to

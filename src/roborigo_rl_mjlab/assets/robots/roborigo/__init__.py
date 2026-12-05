@@ -1,4 +1,4 @@
-"""RoboRigo nqj13 robot asset configuration for MJLab."""
+"""Roborigo nqj13 robot asset configuration for MJLab."""
 
 from .roborigo_constants import (
   ROBORIGO_ACTION_SCALE,

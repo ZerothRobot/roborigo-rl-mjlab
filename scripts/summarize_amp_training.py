@@ -2,7 +2,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    解析 RoboRigo AMP 训练日志，输出各轮次的关键指标（reward、episode 长度、恢复项、
+    解析 Roborigo AMP 训练日志，输出各轮次的关键指标（reward、episode 长度、恢复项、
     跟踪误差、终止原因），供阶段核对与最终报告使用。
 
 用法：
@@ -36,7 +36,7 @@ FIELDS = {
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Summarize an RoboRigo AMP training log.")
+    parser = argparse.ArgumentParser(description="Summarize an Roborigo AMP training log.")
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--output-json", type=Path, default=None)
     parser.add_argument("--output-csv", type=Path, default=None)

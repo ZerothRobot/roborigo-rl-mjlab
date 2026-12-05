@@ -33,15 +33,15 @@ from roborigo_rl_mjlab.tasks.amp_loco.mdp.curriculums import VelocityStage
 
 # Anchor torso/body used for IMU-substitute observations.
 _TORSO_BODY = "torso_link"
-# Non-foot bodies that must never touch the ground (RoboRigo).
+# Non-foot bodies that must never touch the ground (Roborigo).
 _ILLEGAL_CONTACT_PATTERN = (
   r"^(left_knee_link|right_knee_link|left_arm_roll_link|right_arm_roll_link"
   r"|left_elbow_pitch_link|right_elbow_pitch_link|base_link|torso_link)$"
 )
-# Foot collision geoms for friction randomization (RoboRigo).
+# Foot collision geoms for friction randomization (Roborigo).
 _FOOT_GEOM_PATTERN = r"^(left|right)_ankle_roll_link_collision_.*$"
 # Stand-posture joint subsets: E1 hip_yaw/waist/shoulder_roll/shoulder_yaw/
-# hip_roll analogues mapped onto RoboRigo joints.
+# hip_roll analogues mapped onto Roborigo joints.
 _STAND_JOINTS = {
   "hip_yaw": ("left_thigh_yaw_joint", "right_thigh_yaw_joint"),
   "waist": ("torso_joint",),
@@ -428,7 +428,7 @@ def make_amp_env_cfg() -> ManagerBasedRlEnvCfg:
       func=mdp.joint_pos_limits, weight=-5.0, params={"asset_cfg": _all_joints_cfg()}
     ),
     # NOTE: DroidUpE1's `energy` term is omitted: mjlab 1.2.0 exposes
-    # `actuator_force` in actuation space (nu != nj for RoboRigo), which cannot be
+    # `actuator_force` in actuation space (nu != nj for Roborigo), which cannot be
     # paired per-joint with `joint_vel`. joint_acc/action_rate cover smoothness.
     "flat_orientation": RewardTermCfg(
       func=mdp.flat_orientation_l2, weight=-1.0, params={"asset_cfg": _root_cfg()}

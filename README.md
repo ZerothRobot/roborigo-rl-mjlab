@@ -1,8 +1,8 @@
 # roborigo-rl-mjlab
 
-**RoboRigo 强化学习训练后端 A** —— 基于 [mjlab](https://github.com/mujocolab/mjlab) **1.2.0** + MuJoCo-Warp。
+**Roborigo 强化学习训练后端 A** —— 基于 [mjlab](https://github.com/mujocolab/mjlab) **1.2.0** + MuJoCo-Warp。
 
-本仓库定义 RoboRigo 的训练任务（速度跟踪、动作跟踪、起身、AMP 行走/恢复）、奖励函数与环境配置。
+本仓库定义 Roborigo 的训练任务（速度跟踪、动作跟踪、起身、AMP 行走/恢复）、奖励函数与环境配置。
 框架（mjlab / MuJoCo-Warp / RSL-RL）通过依赖获取；机器人关节与执行器数值以
 [`roborigo-description`](../roborigo-description) 为权威取值。
 
@@ -12,7 +12,7 @@
 
 | 做什么 | 边界（归属仓库） |
 |---|---|
-| 定义 RoboRigo 的速度跟踪 / 动作跟踪 / 起身 / AMP 任务 | mjlab 框架代码 → 上游 mjlab |
+| 定义 Roborigo 的速度跟踪 / 动作跟踪 / 起身 / AMP 任务 | mjlab 框架代码 → 上游 mjlab |
 | 定义奖励、观测、终止条件、课程学习 | 机器人描述的权威取值 → `roborigo-description` |
 | 定义机器人资产接入（MJCF + mesh 本地副本）与环境配置 | 动作重定向 → `roborigo-retarget`（**本仓库不含重定向**） |
 | 训练、评估、导出策略 | 实机部署 → `roborigo-deploy` |
@@ -65,14 +65,14 @@ python -c "import mjlab, importlib.metadata as m; print('mjlab', m.version('mjla
 
 | 任务 ID | 类型 | 实验名（日志目录） |
 |---|---|---|
-| `RoboRigo-Flat` | 平地速度跟踪（含 IMU 陀螺） | `roborigo_velocity` |
-| `RoboRigo-Flat-No-IMU` | 平地速度跟踪（旧观测，无 IMU） | `roborigo_velocity` |
-| `RoboRigo-Tracking` | 动作跟踪（可部署观测，含 IMU 陀螺） | `roborigo_tracking` |
-| `RoboRigo-Tracking-Full-State` | 动作跟踪（旧的全状态观测） | `roborigo_tracking` |
-| `RoboRigo-Tracking-No-State-Estimation` | `RoboRigo-Tracking` 的兼容别名 | `roborigo_tracking` |
-| `RoboRigo-GetUp` | 起身（合并为一个任务，渐进式配方） | `roborigo_getup` |
-| `RoboRigo-AMP-Flat` | AMP 全向行走 | `roborigo_amp` |
-| `RoboRigo-AMP-Flat-Recovery` | AMP 跌倒起身 | `roborigo_amp_recovery` |
+| `Roborigo-Flat` | 平地速度跟踪（含 IMU 陀螺） | `roborigo_velocity` |
+| `Roborigo-Flat-No-IMU` | 平地速度跟踪（旧观测，无 IMU） | `roborigo_velocity` |
+| `Roborigo-Tracking` | 动作跟踪（可部署观测，含 IMU 陀螺） | `roborigo_tracking` |
+| `Roborigo-Tracking-Full-State` | 动作跟踪（旧的全状态观测） | `roborigo_tracking` |
+| `Roborigo-Tracking-No-State-Estimation` | `Roborigo-Tracking` 的兼容别名 | `roborigo_tracking` |
+| `Roborigo-GetUp` | 起身（合并为一个任务，渐进式配方） | `roborigo_getup` |
+| `Roborigo-AMP-Flat` | AMP 全向行走 | `roborigo_amp` |
+| `Roborigo-AMP-Flat-Recovery` | AMP 跌倒起身 | `roborigo_amp_recovery` |
 
 日志写入 `logs/rsl_rl/<实验名>/<时间戳>/`，同时输出 `params/env.yaml`、
 `params/agent.yaml`（当次配置快照）与 `model_*.pt`。
@@ -89,23 +89,23 @@ cd roborigo-rl-mjlab
 python scripts/list_envs.py
 
 # 训练（默认 4096 环境）
-python scripts/train.py RoboRigo-Flat
-python scripts/train.py RoboRigo-Flat --env.scene.num-envs 4 --agent.max-iterations 1 --gpu-ids '[0]'   # 冒烟
+python scripts/train.py Roborigo-Flat
+python scripts/train.py Roborigo-Flat --env.scene.num-envs 4 --agent.max-iterations 1 --gpu-ids '[0]'   # 冒烟
 
 # 训练动作跟踪任务必须显式给出参考动作（motion_file）
-python scripts/train.py RoboRigo-Tracking \
+python scripts/train.py Roborigo-Tracking \
     --motion-file src/roborigo_rl_mjlab/assets/motions/roborigo/amp_omni/walk.npz
 
 # 回放 / 可视化
-python scripts/play.py RoboRigo-Flat --checkpoint-file logs/rsl_rl/roborigo_velocity/<run>/model_5000.pt
-python scripts/play.py RoboRigo-Tracking --agent zero      # 只看参考动作
+python scripts/play.py Roborigo-Flat --checkpoint-file logs/rsl_rl/roborigo_velocity/<run>/model_5000.pt
+python scripts/play.py Roborigo-Tracking --agent zero      # 只看参考动作
 
 # 效果展示线：列出 / 直接播放 SOTA
 python scripts/play.py --list-baselines
 python scripts/play.py --baseline roborigo-amp-walk-sota --viewer viser
 
 # 任务参数总览
-python scripts/train.py RoboRigo-Flat --help
+python scripts/train.py Roborigo-Flat --help
 ```
 
 不需要设置 `PYTHONPATH=.`：`rsl_rl_amp` 位于 `src/` 下并随本包一起安装
@@ -138,10 +138,10 @@ roborigo-rl-mjlab/
         │                       # + amp_recovery_roborigo_20261023(8)
         │                       # + ../edu3_legacy/amp_recovery(6, 已归档不加载)
         └── tasks/
-            ├── velocity/config/roborigo/    # RoboRigo-Flat
-            ├── tracking/config/roborigo/    # RoboRigo-Tracking（含 No-State-Estimation）
-            ├── getup/config/roborigo/       # RoboRigo-GetUp（合并为一个任务）
-            └── amp_loco/config/roborigo/    # RoboRigo-AMP-Flat / -Recovery
+            ├── velocity/config/roborigo/    # Roborigo-Flat
+            ├── tracking/config/roborigo/    # Roborigo-Tracking（含 No-State-Estimation）
+            ├── getup/config/roborigo/       # Roborigo-GetUp（合并为一个任务）
+            └── amp_loco/config/roborigo/    # Roborigo-AMP-Flat / -Recovery
 ```
 
 任务注册方式与源仓库一致：`scripts/*.py` 里显式 `import roborigo_rl_mjlab.tasks`，
@@ -197,28 +197,28 @@ site，脚底相关观测与奖励继续不启用。
 
 - 速度任务：actor 的 `base_ang_vel` 读 `robot/imu_ang_vel`；critic 另保留
   `base_lin_vel`（`robot/imu_lin_vel`，仿真线速度）。
-- 跟踪任务：主任务 `RoboRigo-Tracking` 使用可部署观测契约，保留 IMU 陀螺，去掉
+- 跟踪任务：主任务 `Roborigo-Tracking` 使用可部署观测契约，保留 IMU 陀螺，去掉
   不可测的 `motion_anchor_pos_b` 与 `base_lin_vel`；旧的全状态观测保留为
-  `RoboRigo-Tracking-Full-State`。
+  `Roborigo-Tracking-Full-State`。
 - 因缺少脚底 site，`foot_*`、`foot_clearance`、`foot_slip`、`soft_landing`、
   `angular_momentum` 等观测项与奖励项仍不启用。
 
 > **兼容性**：速度任务 actor 增加 3 维 `base_ang_vel`（观测维度 71 → 74）；
-> `RoboRigo-Tracking` 的观测组成由“锚点位置 + 锚点姿态”改为“IMU 陀螺 + 锚点姿态”，
+> `Roborigo-Tracking` 的观测组成由“锚点位置 + 锚点姿态”改为“IMU 陀螺 + 锚点姿态”，
 > 维度仍为 114 但语义不同。两类旧检查点都不能直接复用于新任务；速度旧观测用
-> `RoboRigo-Flat-No-IMU` 回放，跟踪旧观测用 `RoboRigo-Tracking-Full-State` 回放。
+> `Roborigo-Flat-No-IMU` 回放，跟踪旧观测用 `Roborigo-Tracking-Full-State` 回放。
 
 当前观测维度（actor / critic）：
 
 | 任务 | actor | critic |
 |---|---|---|
-| `RoboRigo-Flat` | 74 | 77 |
-| `RoboRigo-Flat-No-IMU` | 71 | 71 |
-| `RoboRigo-Tracking` | 114 | 228 |
-| `RoboRigo-Tracking-Full-State` | 114 | 222 |
-| `RoboRigo-Tracking-No-State-Estimation` | 114 | 228 |
+| `Roborigo-Flat` | 74 | 77 |
+| `Roborigo-Flat-No-IMU` | 71 | 71 |
+| `Roborigo-Tracking` | 114 | 228 |
+| `Roborigo-Tracking-Full-State` | 114 | 222 |
+| `Roborigo-Tracking-No-State-Estimation` | 114 | 228 |
 
-> `RoboRigo-Tracking` 的 114 维是 mjlab 训练契约，不是 `roborigo-deploy` 的 120 维学生策略契约。
+> `Roborigo-Tracking` 的 114 维是 mjlab 训练契约，不是 `roborigo-deploy` 的 120 维学生策略契约。
 > 部署策略的 120 维对应 isaaclab tracking 的槽位顺序（含 anchor pos 与 base lin vel 槽位）。
 > 当前 IMU 安装姿态为单位四元数，`motion_anchor_ori_b` 仍由 torso link 姿态计算；
 > 若安装旋转非单位，需要改为“IMU 四元数 × torso yaw”。
@@ -231,7 +231,7 @@ site，脚底相关观测与奖励继续不启用。
 
 | key | 任务 | iter | 模型副本 |
 |---|---|---|---|
-| `roborigo-amp-walk-sota` | `RoboRigo-AMP-Flat` | 18000 | `baselines/roborigo_amp_walk_sota/model_18000.pt` |
+| `roborigo-amp-walk-sota` | `Roborigo-AMP-Flat` | 18000 | `baselines/roborigo_amp_walk_sota/model_18000.pt` |
 
 该检查点来自 2026-10-22 的 4096 环境、20000 轮 AMP 全向行走训练，按现行执行器
 参数（腿 25 N·m、髋侧摆/偏航与躯干 10 N·m、踝 10 N·m）训练。候选取自
@@ -251,9 +251,9 @@ site，脚底相关观测与奖励继续不启用。
 
 | 目录 | 内容 | 用途 |
 |---|---|---|
-| `amp_omni/` | 2026-10-16 的 14 段 RoboRigo 重定向数据 | 现有 `RoboRigo-AMP-Flat` SOTA 的回放与 A/B；帧率为源数据帧率（30/50/100 Hz），不再是新训练的数据源 |
-| `amp_omni_20261023/` | 同一批 14 段经当前 RoboRigo 重定向管线（全身地面／自碰撞／手部支撑约束）重导出，保留源帧率 | `RoboRigo-AMP-Flat-Recovery` 的行走数据 |
-| `amp_recovery_roborigo_20261023/` | 本轮 2575 帧 RoboRigo 跌倒自起序列切成的 8 段 fall→getup，50 Hz | `RoboRigo-AMP-Flat-Recovery` 的恢复数据 |
+| `amp_omni/` | 2026-10-16 的 14 段 Roborigo 重定向数据 | 现有 `Roborigo-AMP-Flat` SOTA 的回放与 A/B；帧率为源数据帧率（30/50/100 Hz），不再是新训练的数据源 |
+| `amp_omni_20261023/` | 同一批 14 段经当前 Roborigo 重定向管线（全身地面／自碰撞／手部支撑约束）重导出，保留源帧率 | `Roborigo-AMP-Flat-Recovery` 的行走数据 |
+| `amp_recovery_roborigo_20261023/` | 本轮 2575 帧 Roborigo 跌倒自起序列切成的 8 段 fall→getup，50 Hz | `Roborigo-AMP-Flat-Recovery` 的恢复数据 |
 | `../edu3_legacy/amp_recovery/` | 6 段 Edu3 恢复数据，与 Edu3 仓库同名文件字节一致 | 仅归档，不参与训练 |
 
 `AMPLoader` 现按每个 npz 自带的 `fps` 分别计算帧步长，允许 30/50/100 Hz 行走与
@@ -305,24 +305,24 @@ AMP 在上游 `rsl-rl-lib` 任何版本中都不存在，因此本仓库携带�
 
 ## 现状与计划
 
-- [x] 迁移 RoboRigo 全部训练任务（velocity / tracking / getup / AMP）
+- [x] 迁移 Roborigo 全部训练任务（velocity / tracking / getup / AMP）
 - [x] 机器人资产本地副本（MJCF + mesh，取自 `roborigo-description` 权威资产）
 - [x] 关节顺序导入期自检
 - [x] 迁移后逐任务冒烟（6 个任务）
 - [x] 效果展示线：1 个 SOTA 检查点（现行力矩下的 AMP 全向行走）+ 注册表 + `baselines/README.md` + `sync_baselines.py`
 - [x] **恢复数据来源修复**：`amp_recovery` 的 6 段确认是 Edu3 数据拷贝，已归档到
-      `assets/motions/edu3_legacy/amp_recovery/`；新增 8 段 RoboRigo 跌倒自起数据
+      `assets/motions/edu3_legacy/amp_recovery/`；新增 8 段 Roborigo 跌倒自起数据
       `amp_recovery_roborigo_20261023/`（50 Hz，2575 帧序列切分）
 - [x] **AMPLoader 混合帧率**：按每个 npz 的 `fps` 计算帧步长；新增 14 段
       `amp_omni_20261023/`（当前重定向管线重导出，保留源帧率）与恢复 reset 根高过滤
-- [ ] **统一 AMP 训练与评测**：`RoboRigo-AMP-Flat-Recovery` smoke test 通过后，
+- [ ] **统一 AMP 训练与评测**：`Roborigo-AMP-Flat-Recovery` smoke test 通过后，
       以 4096 环境 × 20000 轮训练（每 500 轮保存），评测起身成功率与行走跟踪
 - [ ] 机器人资产接入显式声明所依据的 `roborigo-description` 版本
 - [ ] 迁移验收对拍：观测维度 / 奖励项 / 首轮指标与迁移来源一致（一次性验收，不做常态检查）
 - [x] MJCF 接入 `imu` site 与 `imu_ang_vel` / `imu_lin_vel` / `imu_lin_acc`
 - [x] 速度任务 actor 接入 `robot/imu_ang_vel`
-- [x] `RoboRigo-Tracking-No-State-Estimation` 可用（MJCF 已包含 `robot/imu_ang_vel`）
-- [ ] `RoboRigo-Tracking-Full-State` 新增变体冒烟
+- [x] `Roborigo-Tracking-No-State-Estimation` 可用（MJCF 已包含 `robot/imu_ang_vel`）
+- [ ] `Roborigo-Tracking-Full-State` 新增变体冒烟
 - [ ] 视需要升级到 mjlab 1.6.0（届时需合并 `src/roborigo_rl_mjlab/tasks/` 下的框架副本）
 
 ---

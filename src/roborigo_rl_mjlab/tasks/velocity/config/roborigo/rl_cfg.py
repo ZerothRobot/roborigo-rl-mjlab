@@ -1,4 +1,4 @@
-"""PPO configuration for RoboRigo velocity tracking."""
+"""PPO configuration for Roborigo velocity tracking."""
 
 from mjlab.rl import RslRlModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
