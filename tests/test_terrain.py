@@ -50,7 +50,7 @@ def test_swing_target_uses_support_foot_reference():
     foot_v = jnp.asarray([[[0, 0, 0], [1, 0, 0]]], jnp.float32)
     foot_h, target = sim.swing_geometry(base_xy, foot_xy, foot_z, foot_v, jnp.zeros((1, 3)))
     np.testing.assert_allclose(np.asarray(foot_h), [[0, .2]], atol=1e-6)
-    np.testing.assert_allclose(np.asarray(target), [[.04, .14]], atol=1e-6)
+    np.testing.assert_allclose(np.asarray(target), [[.06, .16]], atol=1e-6)
 
 
 def test_course_xml_compiles_without_robot():

@@ -59,7 +59,7 @@ export class RoboRigoPolicy {
     return new Float32Array(this.buffer, info.offset, info.length);
   }
 
-  /** Raw actor output; obs is the unnormalized 4×72 observation history. */
+  /** Raw actor output; obs is the unnormalized four-frame observation history. */
   forward(obs) {
     if (obs.length !== this.inputDim) throw new Error(`Observation ${obs.length} != ${this.inputDim}`);
     let h = new Float32Array(this.inputDim);

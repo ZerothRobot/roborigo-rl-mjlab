@@ -110,7 +110,7 @@ export class RoboRigoSimulation {
     this.startLabel = start.label;
     this.mode = kind === 'fallen' ? 'getup' : 'walk';
     if (this.mode === 'getup') this.command = { vx: 0, vy: 0, wz: 0, heading: null };
-    this.history.reset(this.data.qpos, this.data.qvel, this.previousAction, this.command);
+    this.history.reset(this.data.qpos, this.data.qvel, this.previousAction, this.command, this.steps, this.mode === 'getup');
     this.recordActuatorState(false);
     return start.label;
   }
@@ -118,7 +118,7 @@ export class RoboRigoSimulation {
   setCommand(command) {
     this.command = { vx: command.vx, vy: command.vy, wz: command.wz, heading: null };
     // Command ticks happen before the newest observation in training. Reflect UI changes immediately.
-    const frame = observationFrame(this.data.qpos, this.data.qvel, this.previousAction, this.command, this.assets);
+    const frame = observationFrame(this.data.qpos, this.data.qvel, this.previousAction, this.command, this.assets, this.steps, this.mode === 'getup');
     this.history.data.set(frame, this.history.data.length - frame.length);
   }
 
@@ -153,7 +153,8 @@ export class RoboRigoSimulation {
     }
     this.time += this.assets.physics.controlDt;
     this.steps++;
-    this.history.push(this.data.qpos, this.data.qvel, this.previousAction, this.command);
+    if (this.mode === 'getup' && telemetry(this.data.qpos, this.data.qvel, this.command).upright) this.mode = 'walk';
+    this.history.push(this.data.qpos, this.data.qvel, this.previousAction, this.command, this.steps, this.mode === 'getup');
     for (let i = 0; i < this.data.qpos.length; i++) {
       if (!Number.isFinite(this.data.qpos[i])) throw new Error(`Non-finite qpos[${i}] after ${this.steps} policy steps`);
     }

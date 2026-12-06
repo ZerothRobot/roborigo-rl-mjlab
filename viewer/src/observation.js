@@ -21,15 +21,22 @@ export function actorCommand(command, yaw) {
   return [command.vx, command.vy, wz]; // The training commands are body/heading-frame targets.
 }
 
-export function observationFrame(qpos, qvel, lastAction, command, assets) {
+export function observationFrame(qpos, qvel, lastAction, command, assets, step = 0, recovering = false) {
   const yaw = rootYaw(qpos);
   const gravity = projectedGravity(qpos);
   const c = actorCommand(command, yaw);
-  const frame = new Float32Array(72);
+  const frame = new Float32Array(assets.observation.frameDim);
   let offset = 0;
   for (let i = 0; i < 3; i++) frame[offset++] = qvel[3 + i]; // Base-frame gyroscope.
   frame[offset++] = gravity.x; frame[offset++] = gravity.y; frame[offset++] = gravity.z; // -R[..., 2, :]
   for (const value of c) frame[offset++] = value;
+  if (assets.observation.layout.includes('gait_phase_2')) {
+    const active = !recovering && Math.hypot(c[0], c[1], c[2]) >= 0.1;
+    const gait = assets.observation.gait;
+    const phase = ((step * assets.physics.controlDt / gait.period) % 1 + 1) % 1;
+    frame[offset++] = active ? Math.sin(2 * Math.PI * phase) : 0;
+    frame[offset++] = active ? Math.cos(2 * Math.PI * phase) : 0;
+  }
   for (let i = 0; i < 21; i++) frame[offset++] = qpos[7 + i] - assets.defaultQ[i];
   for (let i = 0; i < 21; i++) frame[offset++] = qvel[6 + i]; // No qd scaling in env.obs_frame.
   for (let i = 0; i < 21; i++) frame[offset++] = lastAction[i];
@@ -43,23 +50,24 @@ export class ObservationHistory {
     this.data = new Float32Array(assets.observation.inputDim);
   }
 
-  reset(qpos, qvel, lastAction, command) {
-    const frame = observationFrame(qpos, qvel, lastAction, command, this.assets);
-    for (let h = 0; h < this.assets.observation.history; h++) this.data.set(frame, h * 72);
+  reset(qpos, qvel, lastAction, command, step = 0, recovering = false) {
+    const frame = observationFrame(qpos, qvel, lastAction, command, this.assets, step, recovering);
+    for (let h = 0; h < this.assets.observation.history; h++) this.data.set(frame, h * this.assets.observation.frameDim);
     return this.data;
   }
 
-  push(qpos, qvel, lastAction, command) {
-    const frame = observationFrame(qpos, qvel, lastAction, command, this.assets);
-    this.data.copyWithin(0, 72);
-    this.data.set(frame, this.data.length - 72);
+  push(qpos, qvel, lastAction, command, step = 0, recovering = false) {
+    const frame = observationFrame(qpos, qvel, lastAction, command, this.assets, step, recovering);
+    const dim = this.assets.observation.frameDim;
+    this.data.copyWithin(0, dim);
+    this.data.set(frame, this.data.length - dim);
     return this.data;
   }
 
   updateLatestCommand(command, qpos) {
     const c = actorCommand(command, rootYaw(qpos));
     for (let h = 0; h < this.assets.observation.history; h++) {
-      this.data.set(c, h * 72 + 6);
+      this.data.set(c, h * this.assets.observation.frameDim + 6);
     }
   }
 }
@@ -77,7 +85,7 @@ export function telemetry(qpos, qvel, command) {
     targetVx: target[0], targetVy: target[1], targetWz: target[2],
     height: qpos[2],
     // Matches env.is_up: height > 0.6 * DEFAULT_HEIGHT / 0.78 and 1 - R[2,2] < 0.3.
-    upright: qpos[2] > 0.6 * 0.3617 / 0.78 && 2 * (qpos[4] ** 2 + qpos[5] ** 2) < 0.3,
+    upright: qpos[2] > 0.6 * 0.38018480287871786 / 0.78 && 2 * (qpos[4] ** 2 + qpos[5] ** 2) < 0.3,
     velocityError: Math.hypot(vx - target[0], vy - target[1]),
     vxError: Math.abs(vx - target[0]),
     vyError: Math.abs(vy - target[1]),

@@ -81,16 +81,17 @@ class Config:
     terrain: int = 0  # 1: static 10-level single-terrain course; learned modules and command envelope stay unchanged
     task: str = ""  # flat | rough: selects the preset in tasks.py; empty keeps the explicit flags
     # motion priors (amp.py, getup_amp.py)
-    amp_w: float = 2.0  # > 0: AMP on (and the style weight when amp_lerp = 0); 0: AMP off
-    amp_lerp: float = 0.5  # > 0: r = (1 - amp_lerp) r_task + amp_lerp dt mix; 0: r = r_task + amp_w dt mix
-    #                        (mix = gate_loco style_loco + gate_getup style_getup)
+    amp_w: float = 0.5  # additive get-up style weight; locomotion AMP is disabled below
+    amp_lerp: float = 0.0  # preserve the full Gen3 task-reward scale
+    amp_loco_w: float = 0.0  # the low-clearance locomotion prior is excluded from the v5-aligned recipe
+    #                         Older loco-AMP flags remain only for checkpoint compatibility.
     amp_gate: str = "track_shift"  # gate of the locomotion style while up: track_shift (moving x (amp_track_lo + track_lin), in
     #                                [0.25, 1.25]) | moving (a moving command) | track (moving x track_lin) | none
     amp_track_lo: float = 0.25  # the floor of the track_shift gate
     amp_dir: str = "data/roborigo/gait"  # demos of the locomotion prior
     amp_getup: int = 1  # a second discriminator for the get-up style while the robot has not been up
     amp_getup_dir: str = "data/roborigo/recovery"  # its demos: windows of not-up frames of the fallAndGetUp takes
-    amp_getup_full: int = 0  # 1: the get-up style at full scale from the first iteration; 0: it shares amp_delay / amp_ramp
+    amp_getup_full: int = 1  # full get-up prior from the first iteration, independent of the walking reward
     amp_frames: int = 10  # frames per discriminator window (0.2 s)
     amp_sampling: str = "command"  # window: legacy uniform; clip: equal mass per file; command: also match current command bins
     amp_wrists: int = 0  # RoboRigo has no wrist joints; both settings retain all 21 joints
@@ -245,6 +246,8 @@ class RoboRigoRL:
                "bias": s.world.bias, "obs_delay": s.world.obs_delay, "act_delay": s.world.act_delay,
                "was_up": s.was_up, "obs": s.obs, "raw_frame": s.raw_frame, "raw_frame_prev": s.raw_frame_prev,
                "a_last": s.a_last, "a_last_prev": s.a_last_prev, "a_ode": s.a_ode, "cmd": cmd, "c_obs": s.c_obs,
+               "foot_peak": s.footstep.peak, "foot_air": s.footstep.air, "foot_contact_time": s.footstep.contact_time,
+               "foot_prev_contact": s.footstep.prev_contact,
                "t": s.t, "terrain_origin": s.terrain_origin,
                "done": (tr.terminated | tr.truncated).astype(jnp.float32), "term": tr.terminated.astype(jnp.float32),
                "r": tr.reward}  # fmt: skip
@@ -388,7 +391,7 @@ class RoboRigoRL:
             return x.mean() if sample_w is None else (x * sample_w).sum() / wsum
 
         def step(carry, k):
-            S, a_last, a_last_prev, a_ode, hist, raw_frame, raw_frame_prev, cmd, c_obs, t, up = carry
+            S, a_last, a_last_prev, a_ode, hist, raw_frame, raw_frame_prev, cmd, c_obs, t, up, footstep = carry
             k_o, k_c = jax.random.split(k)
             a = self.act(pi, obs_norm, hist, a_ode, out_bf16=bf16)
             v = sim.view_state(S, start["terrain_origin"], with_terrain=True)
@@ -399,8 +402,11 @@ class RoboRigoRL:
             up1 = up | env.is_up(v1.kin.base_h, S1[1])  # (up: whether the robot had been up before this step, as in the simulator)
             d = jnp.where(up, self.termination(v1.reward_clearance), self.termination_down(t1, v1.kin.base_h, S1[1]))
             recovering = ~up1
-            terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, sim.soft_contact(v1.reward_soles), zeros, sim.q_soft,
-                                     clearance_target=v1.swing_target)
+            contact1 = sim.soft_contact(v1.reward_soles)
+            footstep1, _, _ = env.footstep_step(footstep, v1.kin.foot_h, contact1)
+            phase, _, _ = env.gait_state(t1, c_obs, recovering)
+            terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, contact1, zeros, sim.q_soft,
+                                     clearance_target=v1.swing_target, footstep=footstep, phase=phase)
             r = sum(env.weighted(terms).values())
             if use_amp:  # the gates of the two styles at this step: the locomotion one while up, the get-up one while not yet up
                 frame1 = amp.frame(S1, sim.key_positions(S1[0], S1[1], S1[4]))
@@ -408,23 +414,25 @@ class RoboRigoRL:
                 upf = up1.astype(jnp.float32)
                 g_loco = {"track_shift": moving * upf * (c.amp_track_lo + terms["track_lin"]), "moving": moving * upf,
                           "track": moving * terms["track_lin"], "none": upf}[c.amp_gate]  # fmt: skip
-                gate = jnp.stack((g_loco, 1 - upf), -1)
+                gate = jnp.stack((g_loco * c.amp_loco_w, 1 - upf), -1)
             else:
                 frame1, gate = jnp.zeros((B, 1)), jnp.zeros((B, 2))
             cmd1 = env.tick(cmd, k_c)
             c1 = env.command(cmd1, S1[1])
-            frame = env.obs_frame(S1, a, c1, k_o)
+            _, _, phase_obs = env.gait_state(t1, c1, recovering)
+            frame = env.obs_frame(S1, a, c1, k_o, phase_obs=phase_obs)
             packet = env.observation_with_delay(raw_frame, frame, obs_delay, previous2=raw_frame_prev)
             hist1 = env.push_frame(hist, packet)
             cin1 = self.critic_in(S1, v1.height, a, c1, xi, up1, t1, self.terrain_features(v1)) if use_critic else zeros[:, None]
-            return (S1, a, a_last, a, hist1, frame, raw_frame, cmd1, c1, t1, up1), (r, d, frame1, gate, cin1, recovering.astype(jnp.float32))
+            return (S1, a, a_last, a, hist1, frame, raw_frame, cmd1, c1, t1, up1, footstep1), (r, d, frame1, gate, cin1, recovering.astype(jnp.float32))
 
         if c.imag_remat == "dots":
             step = jax.checkpoint(step, policy=jax.checkpoint_policies.dots_with_no_batch_dims_saveable)
         elif c.imag_remat == "full":
             step = jax.checkpoint(step)
+        footstep0 = env.FootstepState(start["foot_peak"], start["foot_air"], start["foot_contact_time"], start["foot_prev_contact"])
         init = (S0, start["a_last"], start["a_last_prev"], start["a_ode"], start["obs"], start["raw_frame"], start["raw_frame_prev"],
-                start["cmd"], start["c_obs"], start["t"], start["was_up"] > 0)
+                start["cmd"], start["c_obs"], start["t"], start["was_up"] > 0, footstep0)
         _, (r, d, frames, gate, cins, rec) = jax.lax.scan(step, init, keys, unroll=c.imag_unroll)
         if use_amp:
             F = c.amp_frames
@@ -489,7 +497,7 @@ class RoboRigoRL:
             moving = (jnp.linalg.norm(cob[..., :2], axis=-1) + jnp.abs(cob[..., 2]) > 0.05).astype(jnp.float32)
             g_loco = {"track_shift": moving * upf * (c.amp_track_lo + w["rlin"][tr]), "moving": moving * upf,
                       "track": moving * w["rlin"][tr], "none": upf}[c.amp_gate]  # fmt: skip
-            mix = g_loco * score(carry["amp"])
+            mix = (g_loco * c.amp_loco_w) * score(carry["amp"])  # same locomotion-only scale as in imagination
             ramp = carry["amp"]["ramp"]
             up_full = 0.0
             if self.getup:  # (amp_getup_full: the get-up style at full scale, outside the ramp, as in imagination)

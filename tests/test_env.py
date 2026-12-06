@@ -33,7 +33,7 @@ def test_scene():
     m = build_scene()
     assert m.nu == env.J and m.nq == 7 + env.J
     assert tuple(m.joint(m.actuator_trnid[i, 0]).name.removeprefix("robot_").removesuffix("_joint") for i in range(m.nu)) == env.DOF
-    assert env.OBS_DIM == 288
+    assert env.OBS_DIM == 296
     elbows = [env.DOF.index("left_elbow_pitch"), env.DOF.index("right_elbow_pitch")]
     np.testing.assert_allclose(env.DEFAULT_Q[elbows], [-0.60, 0.60])
 
@@ -42,20 +42,24 @@ def test_action_and_observation_delay_contract():
     action = jnp.ones((3, env.J))
     previous = 2 * jnp.ones((3, env.J))
     previous2 = 3 * jnp.ones((3, env.J))
-    executed = env.action_with_delay(action, previous, jnp.asarray([0, 1, 2]), previous2)
+    executed = env.action_with_delay(action, previous, jnp.asarray([0.0, 1.0, 2.0]), previous2)
     for row, value in enumerate((1, 2, 3)):
-        np.testing.assert_array_equal(np.asarray(executed[row]), value * np.ones(env.J))
+        np.testing.assert_allclose(np.asarray(executed[row]), value * np.ones(env.J), rtol=1e-6)
+    # fractional delay is a real state: half a step is the mean of the two neighbouring requests
+    half = env.action_with_delay(action, previous, jnp.asarray([0.5, 1.5, 0.25]), previous2)
+    np.testing.assert_allclose(np.asarray(half[0]), 1.5 * np.ones(env.J), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(half[1]), 2.5 * np.ones(env.J), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(half[2]), 1.25 * np.ones(env.J), rtol=1e-6)
 
     previous = 5 * jnp.ones((3, env.FRAME_DIM))
-    previous2 = 3 * jnp.ones((3, env.FRAME_DIM))
     frame = 7 * jnp.ones((3, env.FRAME_DIM))
-    packet = env.observation_with_delay(previous, frame, jnp.asarray([0, 1, 2]), previous2=previous2)
-    for row, value in enumerate((7, 5, 3)):
-        np.testing.assert_array_equal(np.asarray(packet[row]), value * np.ones(env.FRAME_DIM))
-    reset = env.observation_with_delay(previous[:2], frame[:2], jnp.asarray([2, 2]), jnp.asarray([True, False]), previous2[:2])
-    np.testing.assert_array_equal(np.asarray(reset[0]), 7 * np.ones(env.FRAME_DIM))
-    np.testing.assert_array_equal(np.asarray(reset[1]), 3 * np.ones(env.FRAME_DIM))
-    assert env.OBS_DIM == 288
+    packet = env.observation_with_delay(previous, frame, jnp.asarray([0.0, 1.0, 0.5]))
+    for row, value in enumerate((7, 5, 6)):
+        np.testing.assert_allclose(np.asarray(packet[row]), value * np.ones(env.FRAME_DIM), rtol=1e-6)
+    reset = env.observation_with_delay(previous[:2], frame[:2], jnp.asarray([1.0, 1.0]), jnp.asarray([True, False]))
+    np.testing.assert_allclose(np.asarray(reset[0]), 7 * np.ones(env.FRAME_DIM), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(reset[1]), 5 * np.ones(env.FRAME_DIM), rtol=1e-6)
+    assert env.OBS_DIM == 296
 
 
 def test_actuator_matches_mujoco():
@@ -120,40 +124,94 @@ def test_default_pose_stands_on_the_floor():
 def test_rewards_and_amp_frame_shapes():
     N = 8
     k = jax.random.PRNGKey(0)
+    q = jnp.tile(jnp.asarray(env.POSTURE_Q), (N, 1))
     S = (jnp.zeros((N, 3)).at[:, 2].set(env.DEFAULT_HEIGHT), jnp.tile(jnp.eye(3), (N, 1, 1)), jnp.zeros((N, 3)), jnp.zeros((N, 3)),
-         jnp.tile(jnp.asarray(env.DEFAULT_Q), (N, 1)), jnp.zeros((N, env.J)))  # fmt: skip
+         q, jnp.zeros((N, env.J)))
     cmd = env.command(env.sample_cmd(k, N), S[1])
-    frame = env.obs_frame(S, jnp.zeros((N, env.J)), cmd, k)
-    assert frame.shape == (N, env.FRAME_DIM)
-    kin = env.Kin(S[1], S[2], S[3], jnp.zeros((N, 2, 3)), jnp.zeros((N, 2)), S[0][:, 2])
-    terms = env.reward_terms(S, S, kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), cmd, jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)),
-                             jnp.zeros(N), jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3))  # fmt: skip
-    assert set(terms) == set(env.TERMS)
-    assert all(v.shape == (N,) and bool(jnp.isfinite(v).all()) for v in terms.values())
-    assert float(terms["rise"].max()) == 0.0  # up: no rise penalty
-    move_cmd = jnp.tile(jnp.asarray([.4, 0, 0]), (N, 1))
+    t0 = jnp.zeros((N,), jnp.int32)
+    phase0, active0, phase_obs = env.gait_state(t0, cmd, jnp.zeros(N, bool))
+    frame = env.obs_frame(S, jnp.zeros((N, env.J)), cmd, k, phase_obs=phase_obs)
+    assert frame.shape == (N, env.FRAME_DIM) == (N, 74)
+    foot_p = jnp.zeros((N, 2, 3))
+    foot_up = jnp.tile(jnp.asarray([0., 0., 1.]), (N, 2, 1))
+    foot_v = jnp.tile(jnp.asarray([[[1., 0., 0.], [0., 1., 0.]]]), (N, 1, 1))
+    kin = env.Kin(S[1], S[2], S[3], foot_v, jnp.zeros((N, 2)), S[0][:, 2], foot_p, foot_up)
+    zeros_a = jnp.zeros((N, env.J))
+    contact = jnp.ones((N, 2))
     q_soft = jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3)
-    moving = env.reward_terms(S, S, kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
-                              jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
-    np.testing.assert_allclose(np.asarray(moving["posture"]), 1.0, rtol=1e-6)  # variable posture remains active while walking
-    target_kin = kin._replace(foot_h=jnp.full((N, 2), env.FOOT_CLEARANCE), foot_v=jnp.ones((N, 2, 3)))
-    at_target = env.reward_terms(S, S, target_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
-                                 jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
+
+    def terms(c, k=kin, ph=phase0, ct=contact, fs=None, force=None, state=S):
+        return env.reward_terms(S, state, k, zeros_a, zeros_a, c, jnp.zeros(N, bool), jnp.zeros(N), ct,
+                                jnp.zeros(N), q_soft, footstep=fs, phase=ph, foot_force=force)
+
+    assert set(terms(cmd)) == set(env.TERMS)
+    assert all(v.shape == (N,) and bool(jnp.isfinite(v).all()) for v in terms(cmd).values())
+    assert float(terms(cmd)["rise"].max()) == 0.0
+    move_cmd = jnp.tile(jnp.asarray([.4, 0, 0]), (N, 1))
+    phase0, _, phase_obs = env.gait_state(t0, move_cmd, jnp.zeros(N, bool))
+    np.testing.assert_allclose(np.asarray(phase_obs[0]), [0., 1.], atol=1e-6)
+    _, _, standing_phase = env.gait_state(t0, jnp.zeros((N, 3)), jnp.zeros(N, bool))
+    np.testing.assert_allclose(np.asarray(standing_phase), 0., atol=1e-7)
+    moving = terms(move_cmd)
+    np.testing.assert_allclose(np.asarray(moving["posture"]), 1.0, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(moving["foot_gait"]), 1.0, rtol=1e-6)  # scheduled double stance is legal
+    fallen_qd = jnp.zeros((N, env.J)).at[:, [0, 6, 13, 17]].set(1.0)
+    fallen_S = (S[0].at[:, 2].set(.1), S[1], S[2], S[3], S[4], fallen_qd)
+    fallen_kin = kin._replace(base_h=jnp.full((N,), .1))
+    fallen = terms(move_cmd, fallen_kin, phase0, state=fallen_S)
+    np.testing.assert_allclose(np.asarray(fallen["arm_swing"]), 0.0, atol=1e-7)
+    np.testing.assert_allclose(np.asarray(fallen["body_pitch_roll_ang_vel"]), 0.0, atol=1e-7)
+
+    # Left mid-swing, right stance. The height target is 7.5 cm even if the left
+    # foot is still in contact: contact can no longer bypass the clearance cost.
+    phase = jnp.tile(jnp.asarray([.78, .28]), (N, 1))
+    target_kin = kin._replace(foot_h=jnp.tile(jnp.asarray([.075, 0.]), (N, 1)))
+    at_target = terms(move_cmd, target_kin, phase, jnp.tile(jnp.asarray([0., 1.]), (N, 1)))
     np.testing.assert_allclose(np.asarray(at_target["foot_clearance"]), 0.0, atol=1e-7)
-    low_kin = target_kin._replace(foot_h=jnp.zeros((N, 2)).at[0, 0].set(0.0),
-                                  foot_v=jnp.zeros((N, 2, 3)).at[0, 0, 0].set(1.0))
-    low = env.reward_terms(S, S, low_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
-                           jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
-    np.testing.assert_allclose(np.asarray(low["foot_clearance"])[0], env.FOOT_CLEARANCE, rtol=1e-6)
-    high_kin = low_kin._replace(foot_h=jnp.zeros((N, 2)).at[0, 0].set(env.FOOT_CLEARANCE + 0.02))
-    high = env.reward_terms(S, S, high_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
-                            jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft)
-    np.testing.assert_allclose(np.asarray(high["foot_clearance"])[0], 0.0, atol=1e-7)  # higher clearance is allowed
-    adaptive_kin = target_kin._replace(foot_h=jnp.full((N, 2), 0.12))
-    adaptive = env.reward_terms(S, S, adaptive_kin, jnp.zeros((N, env.J)), jnp.zeros((N, env.J)), move_cmd,
-                                jnp.zeros(N, bool), jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N), q_soft,
-                                clearance_target=jnp.full((N, 2), 0.12))
-    np.testing.assert_allclose(np.asarray(adaptive["foot_clearance"]), 0.0, atol=1e-7)
+    np.testing.assert_allclose(np.asarray(at_target["foot_gait"]), 1.0, rtol=1e-6)
+    low_kin = target_kin._replace(foot_h=jnp.zeros((N, 2)))
+    low = terms(move_cmd, low_kin, phase, contact)  # both planted: left still pays
+    np.testing.assert_allclose(np.asarray(low["foot_clearance"]), 1.0, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(low["foot_gait"]), .5, rtol=1e-6)
+    high_kin = target_kin._replace(foot_h=jnp.tile(jnp.asarray([.095, 0.]), (N, 1)))
+    high = terms(move_cmd, high_kin, phase, jnp.tile(jnp.asarray([0., 1.]), (N, 1)))
+    np.testing.assert_allclose(np.asarray(high["foot_clearance"]), (.02 / .075) ** 2, rtol=1e-6)
+    tilted_up = foot_up.at[:, 0, :].set(jnp.asarray([np.sin(.2), 0., np.cos(.2)]))
+    tilted = terms(move_cmd, target_kin._replace(foot_up=tilted_up), phase, jnp.tile(jnp.asarray([0., 1.]), (N, 1)))
+    np.testing.assert_allclose(np.asarray(tilted["swing_foot_orientation"]), 1 - np.cos(.2), rtol=1e-6)
+
+    # Air time is a per-step single-stance duration reward; landing force is an
+    # event, but MjLab still scales both by DT.
+    fs = env.FootstepState(jnp.zeros((N, 2)), jnp.full((N, 2), .24),
+                           jnp.tile(jnp.asarray([0., .24]), (N, 1)), jnp.tile(jnp.asarray([0., 1.]), (N, 1)))
+    single = terms(move_cmd, target_kin, phase, jnp.tile(jnp.asarray([0., 1.]), (N, 1)), fs)
+    np.testing.assert_allclose(np.asarray(single["feet_air_time"]), .26, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(env.weighted(single)["feet_air_time"]), .0052, rtol=1e-6)
+    landed = terms(move_cmd, target_kin, phase, contact, fs, jnp.tile(jnp.asarray([100., 0.]), (N, 1)))
+    np.testing.assert_allclose(np.asarray(landed["feet_air_time"]), 0.0, atol=1e-7)
+    np.testing.assert_allclose(np.asarray(landed["soft_landing"]), 100.0, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(env.weighted(landed)["soft_landing"]), -.002, rtol=1e-6)
+
+    # Phase joint reference is v5 posture + offset * sin(swing phase), averaged
+    # over all six joints in stance as well as swing.
+    stance_ref = terms(move_cmd, target_kin, jnp.tile(jnp.asarray([.28, .78]), (N, 1)))
+    desired_offset = np.zeros(env.J, np.float32)
+    desired_offset[[6, 9, 10]] = env.PHASE_JOINT_OFFSET[[6, 9, 10]]
+    desired_q = jnp.tile(jnp.asarray(env.POSTURE_Q + desired_offset), (N, 1))
+    desired_S = (S[0], S[1], S[2], S[3], desired_q, S[5])
+    # Left is stance and right is mid-swing in this phase.
+    ref = terms(move_cmd, target_kin, jnp.tile(jnp.asarray([.28, .78]), (N, 1)), state=desired_S)
+    np.testing.assert_allclose(np.asarray(ref["phase_joint_reference"]), 0.0, atol=1e-6)
+    assert float(stance_ref["phase_joint_reference"].min()) > 0.0
+
+    # Action-rate uses raw policy-action units, exactly like MjLab.
+    ar = env.reward_terms(S, S, kin, jnp.ones((N, env.J)), zeros_a, move_cmd, jnp.zeros(N, bool), jnp.zeros(N),
+                          contact, jnp.zeros(N), q_soft, phase=phase0)["action_rate"]
+    np.testing.assert_allclose(np.asarray(ar), env.J, rtol=1e-6)
+    idle = terms(jnp.zeros((N, 3)))
+    np.testing.assert_allclose(np.asarray(idle["stand_still"]), 0.0, atol=1e-7)
+    assert env.FOOT_CLEARANCE == .075 and env.WEIGHTS["foot_clearance"] == -2.5
+    assert env.WEIGHTS["action_rate"] == -.15 and "foot_drag_low" not in env.TERMS
     amp.use_wrists(True)
     f = amp.frame(S, jnp.zeros((N, 4, 3)))
     assert f.shape == (N, amp.FRAME_DIM) == (N, 60)

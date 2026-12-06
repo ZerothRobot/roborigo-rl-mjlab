@@ -30,7 +30,7 @@ from .terrain import BASE_GRID, FOOT_CENTER, FOOT_GRID, TERRAIN_FEATURE_DIM, TER
 
 XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
-WORLD_FIELDS = ("body_ipos", "body_mass", "body_inertia", "geom_friction", "dof_armature",
+WORLD_FIELDS = ("body_ipos", "body_mass", "body_inertia", "geom_friction", "dof_armature", "dof_damping",
                 "actuator_gainprm", "actuator_biasprm", "actuator_forcerange")  # model fields that differ between envs
 DIVERGED = 1e3  # |qvel| beyond this counts as a physics failure
 NCONMAX, NJMAX = 64, 640  # contact and constraint pools per world
@@ -154,14 +154,18 @@ class World(NamedTuple):
     body_inertia: jax.Array  # (N, nbody, 3)
     geom_friction: jax.Array  # (N, ngeom, 3)
     dof_armature: jax.Array  # (N, nv)
+    dof_damping: jax.Array  # (N, nv)
     actuator_gainprm: jax.Array  # (N, nu, 10)
     actuator_biasprm: jax.Array  # (N, nu, 10)
     actuator_forcerange: jax.Array  # (N, nu, 2)
     act: env.ActuatorParams
     bias: jax.Array  # (N, J) encoder bias
+    imu_tilt: jax.Array  # (N, 3) constant IMU mounting tilt, base frame
+    gyro_bias: jax.Array  # (N, 3) constant gyro bias
     rand: jax.Array  # (N, 8) mass, inertia, armature, motor, Fs, Fd, kp and kd scales
-    obs_delay: jax.Array  # (N,) observation packet delay in policy steps, sampled once per world
-    act_delay: jax.Array  # (N,) executed-action delay in policy steps, sampled once per world
+    obs_delay: jax.Array  # (N,) observation packet delay in policy steps (fractional), sampled once per world
+    act_delay: jax.Array  # (N,) executed-action delay in policy steps (fractional), sampled once per world
+    soft_scale: jax.Array  # (N,) share of each joint's range usable in this episode, relative to SOFT_LIMIT
     model: mjx.Model
     walk: dict  # reset frames of the walking and running clips
     floor: dict  # reset frames of the get-up clips in which the robot is not up
@@ -186,6 +190,7 @@ class State(NamedTuple):
     down: jax.Array  # (N,) the episode started with the robot not up (a get-up start)
     push_t: jax.Array  # (N,) steps since the last push or reset
     push_at: jax.Array  # (N,) push interval in steps
+    footstep: env.FootstepState  # current per-foot peak height, air time and previous contact
     ep_sums: jax.Array  # (N, len(TERMS)) running episode sums of the weighted terms
     key: jax.Array
 
@@ -258,8 +263,30 @@ class Sim:
         self.qa, self.va = np.arange(7, 7 + env.J), np.arange(6, 6 + env.J)
         rng = m.jnt_range[1:]
         mid, half = rng.mean(-1), (rng[:, 1] - rng[:, 0]) / 2 * env.SOFT_LIMIT
+        self.q_mid, self.q_half = mid.astype(np.float32), half.astype(np.float32)
         self.q_soft = np.stack([mid - half, mid + half], -1).astype(np.float32)
+        self.joint_side = np.asarray([-1 if "left_" in n else (1 if "right_" in n else 0) for n in env.DOF], np.float32)
+        self.side_index = np.where(self.joint_side < 0, 0, np.where(self.joint_side > 0, 1, 2)).astype(np.int32)
         self.torso = m.body("robot_torso_link").id
+        # per-link / per-joint amplitudes for the elementwise terms of the model randomization
+        def _amp(names, table, default):
+            out = np.full(len(names), default, np.float32)
+            for i, n in enumerate(names):
+                for key, val in table.items():
+                    if key in n:
+                        out[i] = val
+            return out
+
+        bodies = [m.body(i).name for i in range(m.nbody)]
+        acted = [m.joint(int(m.actuator_trnid[i, 0])).name for i in range(m.nu)]  # njnt includes the floating root
+        self.mass_amp = _amp(bodies, env.MASS_SCALE_LINK_BODY, env.MASS_SCALE_LINK)
+        self.inertia_amp = _amp(bodies, env.INERTIA_SCALE_LINK_BODY, env.INERTIA_SCALE_LINK)
+        self.com_amp = np.repeat(_amp(bodies, env.COM_SCALE_LINK_BODY, env.COM_SCALE_LINK)[:, None], 3, 1)
+        self.com_amp[self.torso] = np.asarray(env.TORSO_COM, np.float32)
+        self.kp_amp = _amp(acted, {}, env.KP_SCALE_LINK)
+        self.effort_amp = _amp(acted, {}, env.EFFORT_SCALE_LINK)
+        for a in (self.mass_amp, self.inertia_amp, self.com_amp):  # the world body (index 0) carries no mass
+            a[0] = 0.0
         feet = [m.body(f"robot_{s}_ankle_roll_link").id for s in ("left", "right")]
         self.foot_geoms = np.asarray([g for g in range(m.ngeom) if m.geom_bodyid[g] in feet and m.geom_contype[g] > 0])
         assert len(self.foot_geoms) == env.N_FOOT_GEOMS
@@ -364,6 +391,9 @@ class Sim:
         p, R, v, w, q, qd = S
         P, Rs, V, W = self.kin.forward_vel(p, R, v, w, q, qd)
         foot_v = V[..., 1:3, :] + jnp.cross(W[..., 1:3, :], mv3(Rs[..., 1:3, :, :], self.site_off))
+        foot_site = P[..., 1:3, :] + mv3(Rs[..., 1:3, :, :], self.site_off)
+        foot_p = jnp.einsum("...ji,...fj->...fi", R, foot_site - p[..., None, :])
+        foot_up = -Rs[..., 1:3, :, 2]
 
         def points(local, frame):
             return P[..., frame, :] + mv3(Rs[..., frame, :, :], local)
@@ -388,7 +418,7 @@ class Sim:
             swing_target = jnp.full(foot_z.shape, env.FOOT_CLEARANCE, jnp.float32)
         else:
             foot_h, swing_target = self.swing_geometry(p[..., :2], foot_xy, foot_z, foot_v, terrain_origin)
-        kin = env.Kin(Rs[..., 0, :, :], V[..., 0, :], W[..., 0, :], foot_v, foot_h, base_h)
+        kin = env.Kin(Rs[..., 0, :, :], V[..., 0, :], W[..., 0, :], foot_v, foot_h, base_h, foot_p, foot_up)
         if with_terrain and not flat and self.terrain_dim:
             terrain = self.terrain_features(p, R, P[..., 1:3, :], Rs[..., 1:3, :, :], terrain_origin)
         else:
@@ -424,10 +454,14 @@ class Sim:
     # ------------------------------------------------------------------ setup
     def world(self, key) -> World:
         m, N = self.m, self.N
-        keys = jax.random.split(key, 13)
-        k_mu, k_b, k_com = keys[:3]
+        keys = jax.random.split(key, 23)
+        k_mu, k_b, k_lcom = keys[:3]
+        k_lm, k_li = keys[13], keys[14]
+        k_kp, k_kd, k_eff, k_dmp, k_imu, k_gb = keys[15:21]
+        k_bj, k_soft = keys[21], keys[22]
         tile = lambda x: jnp.tile(jnp.asarray(x, jnp.float32)[None], (N,) + (1,) * np.ndim(x))  # noqa: E731
         scale = lambda k, bounds: jax.random.uniform(k, (N, 1), minval=bounds[0], maxval=bounds[1])  # noqa: E731
+        unit = lambda k, shape: jax.random.uniform(k, shape, minval=-1.0, maxval=1.0)  # noqa: E731
         mass = scale(keys[3], env.MASS_SCALE)
         inertia = scale(keys[4], env.INERTIA_SCALE)
         armature = scale(keys[5], env.ARMATURE_SCALE)
@@ -436,26 +470,42 @@ class Sim:
         fd_scale = scale(keys[8], env.DYNAMIC_FRICTION_SCALE)
         kp_scale = scale(keys[9], env.KP_SCALE)
         kd_scale = scale(keys[10], env.KD_SCALE)
-        mu = jax.random.uniform(k_mu, (N,), minval=env.FOOT_FRICTION[0], maxval=env.FOOT_FRICTION[1])
-        fr = tile(m.geom_friction).at[:, self.foot_geoms, 0].set(mu[:, None])
-        com = jax.random.uniform(k_com, (N, 3), minval=-1.0, maxval=1.0) * jnp.asarray(env.TORSO_COM)
-        ipos = tile(m.body_ipos).at[:, self.torso].add(com)
-        bias = jax.random.uniform(k_b, (N, env.J), minval=-env.ENCODER_BIAS, maxval=env.ENCODER_BIAS)
-        body_mass = tile(m.body_mass) * mass
-        body_inertia = tile(m.body_inertia) * inertia[..., None]
+        link_mass = 1.0 + unit(k_lm, (N, m.nbody)) * self.mass_amp[None]
+        link_inertia = 1.0 + unit(k_li, (N, m.nbody)) * self.inertia_amp[None]
+        # One friction sample per environment, shared by both feet for the getup-fresh continuation baseline.
+        mu = jax.random.uniform(k_mu, (N, 1), minval=env.FOOT_FRICTION[0], maxval=env.FOOT_FRICTION[1])
+        fr = tile(m.geom_friction).at[:, self.foot_geoms, 0].set(mu)
+        com = unit(k_lcom, (N, m.nbody, 3)) * self.com_amp[None]
+        ipos = tile(m.body_ipos) + com
+        # encoder zero: a limb-wide term (an arm or leg re-zeroed together) plus an independent per-joint term
+        side = jnp.asarray(self.side_index)
+        side_bias = jax.random.uniform(k_b, (N, 3), minval=-env.ENCODER_BIAS_SIDE, maxval=env.ENCODER_BIAS_SIDE)
+        bias = jnp.take(side_bias, side, axis=1) + jax.random.uniform(k_bj, (N, env.J), minval=-env.ENCODER_BIAS_JOINT,
+                                                                    maxval=env.ENCODER_BIAS_JOINT)
+        body_mass = tile(m.body_mass) * (mass * link_mass)
+        body_inertia = tile(m.body_inertia) * (inertia * link_inertia)[..., None]
         dof_armature = tile(m.dof_armature).at[:, self.va].set(jnp.asarray(env.ARMATURE)[None] * armature)
-        kp, kd = jnp.asarray(env.KP)[None] * kp_scale, jnp.asarray(env.KD)[None] * kd_scale
-        effort = jnp.asarray(env.EFFORT)[None] * motor
+        damp = jnp.asarray(m.dof_damping, jnp.float32)[self.va][None] * (1.0 + unit(k_dmp, (N, env.J)) * env.DAMPING_SCALE_LINK)
+        dof_damping = tile(m.dof_damping).at[:, self.va].set(damp)
+        kp = jnp.asarray(env.KP)[None] * kp_scale * (1.0 + unit(k_kp, (N, env.J)) * self.kp_amp[None])
+        kd = jnp.asarray(env.KD)[None] * kd_scale * (1.0 + unit(k_kd, (N, env.J)) * self.kp_amp[None])
+        effort = jnp.asarray(env.EFFORT)[None] * motor * (1.0 + unit(k_eff, (N, env.J)) * self.effort_amp[None])
         fs, fd = jnp.asarray(env.FS)[None] * fs_scale, jnp.asarray(env.FD)[None] * fd_scale
         gainprm = tile(m.actuator_gainprm).at[:, :, 0].set(kp)
         biasprm = tile(m.actuator_biasprm).at[:, :, 1].set(-kp).at[:, :, 2].set(-kd)
         forcerange = jnp.stack((-effort, effort), -1)
         act = env.ActuatorParams(kp, kd, effort, fs, fd)
         rand = jnp.concatenate((mass, inertia, armature, motor, fs_scale, fd_scale, kp_scale, kd_scale), -1)
-        obs_delay = jax.random.randint(keys[11], (N,), env.OBS_DELAY_STEPS[0], env.OBS_DELAY_STEPS[1] + 1)
-        act_delay = jax.random.randint(keys[12], (N,), env.ACT_DELAY_STEPS[0], env.ACT_DELAY_STEPS[1] + 1)
-        return World(ipos, body_mass, body_inertia, fr, dof_armature, gainprm, biasprm, forcerange, act, bias, rand,
-                     obs_delay, act_delay, getattr(self, "mx", None), self.walk, self.floor)  # (no model: built with physics=False)
+        obs_delay = jax.random.uniform(keys[11], (N,), minval=float(env.OBS_DELAY_STEPS[0]), maxval=float(env.OBS_DELAY_STEPS[1]))
+        act_delay = jax.random.uniform(keys[12], (N,), minval=float(env.ACT_DELAY_STEPS[0]), maxval=float(env.ACT_DELAY_STEPS[1]))
+        soft_scale = jax.random.uniform(k_soft, (N,), minval=env.SOFT_LIMIT_RANGE[0], maxval=env.SOFT_LIMIT_RANGE[1]) / env.SOFT_LIMIT
+        imu_tilt = unit(k_imu, (N, 3)) * env.IMU_TILT
+        gyro_bias = unit(k_gb, (N, 3)) * env.GYRO_BIAS
+        return World(body_ipos=ipos, body_mass=body_mass, body_inertia=body_inertia, geom_friction=fr,
+                     dof_armature=dof_armature, dof_damping=dof_damping, actuator_gainprm=gainprm,
+                     actuator_biasprm=biasprm, actuator_forcerange=forcerange, act=act, bias=bias,
+                     imu_tilt=imu_tilt, gyro_bias=gyro_bias, rand=rand, obs_delay=obs_delay, act_delay=act_delay,
+                     soft_scale=soft_scale, model=getattr(self, "mx", None), walk=self.walk, floor=self.floor)
 
     def _push_interval(self, key):
         u = jax.random.uniform(key, (self.N,), minval=env.PUSH_INTERVAL[0], maxval=env.PUSH_INTERVAL[1])
@@ -494,10 +544,14 @@ class Sim:
         on = done[:, None]
         d = s.data.replace(qpos=jnp.where(on, qpos, s.data.qpos), qvel=jnp.where(on, qvel, s.data.qvel), qacc_warmstart=jnp.where(on, 0.0, s.data.qacc_warmstart))
         cmd = env.where_cmd(done, env.sample_cmd(kc, self.N, s.cmd.scale), s.cmd)
+        footstep = env.FootstepState(jnp.where(on, 0.0, s.footstep.peak), jnp.where(on, 0.0, s.footstep.air),
+                                     jnp.where(on, 0.0, s.footstep.contact_time),
+                                     jnp.where(on, 1.0, s.footstep.prev_contact))  # no fake landing event on a fresh reset
         return s._replace(data=d, a_last=jnp.where(on, 0.0, s.a_last), a_last_prev=jnp.where(on, 0.0, s.a_last_prev),
                           a_ode=jnp.where(on, 0.0, s.a_ode), cmd=cmd, t=jnp.where(done, 0, s.t),
                           was_up=jnp.where(done, was_up, s.was_up), down=jnp.where(done, ~was_up, s.down), push_t=jnp.where(done, 0, s.push_t),
-                          push_at=jnp.where(done, self._push_interval(kp), s.push_at), ep_sums=jnp.where(on, 0.0, s.ep_sums))  # fmt: skip
+                          push_at=jnp.where(done, self._push_interval(kp), s.push_at), footstep=footstep,
+                          ep_sums=jnp.where(on, 0.0, s.ep_sums))  # fmt: skip
 
     def init(self, key) -> State:
         N, J = self.N, env.J
@@ -510,6 +564,7 @@ class Sim:
                   jnp.zeros((N, J)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)),
                   jnp.zeros((N, 3)), zi, jnp.arange(N, dtype=jnp.int32) % len(TERRAIN_TYPES),
                   zi, jnp.ones((N,), bool), jnp.zeros((N,), bool), zi, zi,
+                  env.FootstepState(jnp.zeros((N, 2)), jnp.zeros((N, 2)), jnp.zeros((N, 2)), jnp.zeros((N, 2))),
                   jnp.zeros((N, len(env.TERMS))), key)  # fmt: skip
         s = self.set_terrain(s, 0)
         s = self._reset(s, jnp.ones((N,), bool), k_reset)
@@ -517,7 +572,8 @@ class Sim:
             s = s._replace(t=jnp.where(s.down, 0, jax.random.randint(k_t, (N,), 0, env.MAX_EPISODE)))
         S = unflatten(s.data.qpos, s.data.qvel)
         c_obs = env.command(s.cmd, S[1])
-        frame = env.obs_frame(S, s.a_last, c_obs, k_obs)
+        _, _, phase_obs = env.gait_state(s.t, c_obs, ~s.was_up)
+        frame = env.obs_frame(S, s.a_last, c_obs, k_obs, imu=(s.world.imu_tilt, s.world.gyro_bias), phase_obs=phase_obs)
         return s._replace(c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)), raw_frame=frame,
                           raw_frame_prev=jnp.array(frame, copy=True))  # distinct buffers: compiled collection donates both histories
 
@@ -528,8 +584,13 @@ class Sim:
         im, N = data._impl, self.N
         valid = jnp.arange(im.contact__dist.shape[0]) < im.nacon[0]
         w, rows = jnp.clip(im.contact__worldid, 0, N - 1), im.contact__efc_address
-        rows = rows.reshape(rows.shape[0], -1)
-        normal = (im.efc__force[w[:, None], jnp.maximum(rows, 0)] * (rows >= 0)).sum(-1)  # the normal force: the sum of a contact's rows
+        safe_rows = jnp.maximum(rows, 0)
+        constraint_f = im.efc__force[w[:, None], safe_rows] * (rows >= 0)
+        # The first three constraint rows are the normal and two tangential
+        # translational forces in the contact frame. Reconstruct each contact's
+        # world force, then sum contacts per foot (MjLab reduce="netforce").
+        force_w = jnp.einsum("ci,cid->cd", constraint_f[:, :3], im.contact__frame)
+        force_mag = jnp.linalg.norm(force_w, axis=-1)
         g0, g1 = im.contact__geom[:, 0], im.contact__geom[:, 1]
         robot, side, term = jnp.asarray(self.robot_geom), jnp.asarray(self.foot_side), jnp.asarray(self.is_term)
         ground = jnp.asarray(self.ground_geom)
@@ -537,11 +598,12 @@ class Sim:
         on_terrain = jnp.asarray(self.terrain_geom)[g0] | jnp.asarray(self.terrain_geom)[g1]
         fside = jnp.maximum(side[g0], side[g1])
         foot = valid & is_ground & (fside >= 0)
-        found = jnp.zeros((N, 2)).at[w, jnp.maximum(fside, 0)].max(foot.astype(jnp.float32))
+        net_foot = jnp.zeros((N, 2, 3)).at[w, jnp.maximum(fside, 0)].add(jnp.where(foot[:, None], force_w, 0.0))
+        found = jnp.linalg.norm(net_foot, axis=-1)
         terrain_found = jnp.zeros((N,)).at[w].max((foot & on_terrain).astype(jnp.float32))
-        selfc = valid & robot[g0] & robot[g1] & (jnp.abs(normal) > env.SELF_FORCE)
+        selfc = valid & robot[g0] & robot[g1] & (force_mag > env.SELF_FORCE)
         hit = jnp.zeros((N,)).at[w].max(selfc.astype(jnp.float32))
-        tc = valid & is_ground & (term[g0] | term[g1]) & (jnp.abs(normal) > env.CONTACT_FORCE)
+        tc = valid & is_ground & (term[g0] | term[g1]) & (force_mag > env.CONTACT_FORCE)
         touch = jnp.zeros((N,)).at[w].max(tc.astype(jnp.float32)) > 0
         return found, hit, touch, terrain_found
 
@@ -568,7 +630,8 @@ class Sim:
         a = action.astype(jnp.float32)
         executed = env.action_with_delay(a, s.a_last, s.world.act_delay, s.a_last_prev)
         target = env.joint_target(executed, s.world.bias)
-        data, contact, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
+        data, foot_force, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
+        contact = foot_force > 1.0
         S0, S1 = unflatten(s.data.qpos, s.data.qvel), unflatten(data.qpos, data.qvel)
         t = s.t + 1
         v = self.view_state(S1, s.terrain_origin)
@@ -579,8 +642,12 @@ class Sim:
         terrain_edge = (terrain_edge_reached(data.qpos[:, :2], s.terrain_origin[:, :2], t, self.course.half)
                         if self.course is not None else jnp.zeros((N,), bool))
         timeout = (t >= env.MAX_EPISODE) | terrain_edge
-        terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, self.q_soft,
-                                 clearance_target=v.swing_target)
+        q_soft = jnp.stack((jnp.asarray(self.q_mid)[None] - jnp.asarray(self.q_half)[None] * s.world.soft_scale[:, None],
+                            jnp.asarray(self.q_mid)[None] + jnp.asarray(self.q_half)[None] * s.world.soft_scale[:, None]), -1)
+        footstep1, _, _ = env.footstep_step(s.footstep, v.kin.foot_h, contact)
+        phase, _, _ = env.gait_state(t, s.c_obs, ~was_up1)
+        terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, q_soft,
+                                 clearance_target=v.swing_target, footstep=s.footstep, phase=phase, foot_force=foot_force)
         parts = env.weighted(terms)
         parts = jnp.where(diverged[:, None], 0.0, jnp.stack([parts[k] for k in env.TERMS], -1))
         reward = parts.sum(-1)
@@ -615,7 +682,8 @@ class Sim:
         for i, name in enumerate(TERRAIN_TYPES):
             mask = s.terrain_type == i
             stats[f"terrain_type_{name}"] = (level_after * mask).sum() / jnp.maximum(mask.sum(), 1)
-        s1 = s._replace(data=data, a_last=a, a_last_prev=s.a_last, a_ode=a if clean is None else clean.astype(jnp.float32), t=t, was_up=was_up1, ep_sums=ep_sums)
+        s1 = s._replace(data=data, a_last=a, a_last_prev=s.a_last, a_ode=a if clean is None else clean.astype(jnp.float32), t=t, was_up=was_up1,
+                        footstep=footstep1, ep_sums=ep_sums)
         if self.course is not None:
             origins = jnp.asarray(self.course.origins)[level_after, s.terrain_type]
             s1 = s1._replace(terrain_origin=origins, terrain_level=level_after)
@@ -630,7 +698,8 @@ class Sim:
         stats["pushes"] = push.sum().astype(jnp.float32)
         S2 = unflatten(s1.data.qpos, s1.data.qvel)
         c_obs = env.command(cmd, S2[1])
-        frame = env.obs_frame(S2, s1.a_last, c_obs, k_obs)
+        _, _, phase_obs = env.gait_state(s1.t, c_obs, ~s1.was_up)
+        frame = env.obs_frame(S2, s1.a_last, c_obs, k_obs, imu=(s1.world.imu_tilt, s1.world.gyro_bias), phase_obs=phase_obs)
         packet = env.observation_with_delay(s.raw_frame, frame, s.world.obs_delay, done, s.raw_frame_prev)
         obs = env.push_frame(s.obs, packet, done)
         s2 = s1._replace(obs=obs, raw_frame=frame, raw_frame_prev=jnp.where(done[:, None], frame, s.raw_frame), cmd=cmd, c_obs=c_obs, key=key)

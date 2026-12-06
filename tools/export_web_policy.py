@@ -144,6 +144,7 @@ def main():
         "outputDim": env.J,
         "frameDim": env.FRAME_DIM,
         "history": env.HIST,
+        "gait": {"period": env.GAIT_PERIOD, "offsets": env.GAIT_OFFSETS.tolist(), "stanceRatio": env.GAIT_STANCE},
         "controlHz": int(round(1.0 / env.DT)),
         "obsClip": 10.0,
         "normalizerEps": 0.01 ** 2,

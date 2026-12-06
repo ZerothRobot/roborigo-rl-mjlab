@@ -65,6 +65,33 @@ test('72-D observation exactly follows gyro, gravity, command, q, qd and last ac
   assert.equal(updated.at(-66), Math.fround(-0.2));
 });
 
+test('74-D gait observation uses the full command norm and recovering gate', () => {
+  const gaitAssets = {
+    ...assets,
+    observation: {
+      ...assets.observation,
+      inputDim: 296,
+      frameDim: 74,
+      history: 4,
+      layout: ['gyro_3', 'projected_gravity_3', 'body_command_3', 'gait_phase_2', 'q_minus_default_21', 'qd_21', 'last_action_21'],
+      gait: { period: 0.6 },
+    },
+  };
+  const qpos = Float64Array.from(assets.starts.standing.qpos);
+  const qvel = Float64Array.from(assets.starts.standing.qvel);
+  const action = new Float32Array(21);
+  const active = observationFrame(qpos, qvel, action, { vx: 0.1, vy: 0, wz: 0, heading: null }, gaitAssets, 0, false);
+  assert.equal(active.length, 74);
+  assert.equal(active[9], 0);
+  assert.equal(active[10], 1);
+  const belowThreshold = observationFrame(qpos, qvel, action, { vx: 0.06, vy: 0, wz: 0.06, heading: null }, gaitAssets, 0, false);
+  assert.deepEqual([...belowThreshold.slice(9, 11)], [0, 0]);
+  const recovering = observationFrame(qpos, qvel, action, { vx: 0.4, vy: 0, wz: 0, heading: null }, gaitAssets, 0, true);
+  assert.deepEqual([...recovering.slice(9, 11)], [0, 0]);
+  const history = new ObservationHistory(gaitAssets);
+  assert.equal(history.reset(qpos, qvel, action, { vx: 0.1, vy: 0, wz: 0, heading: null }).length, 296);
+});
+
 test('body-frame commands, heading control and world-to-heading telemetry agree with training', () => {
   const command = { vx: 0.4, vy: 0.1, wz: 0, heading: null };
   assert.deepEqual(actorCommand(command, Math.PI / 2), [0.4, 0.1, 0]);
@@ -82,6 +109,8 @@ test('body-frame commands, heading control and world-to-heading telemetry agree 
   assert.equal(sample.targetVy, -0.4);
   assert.ok(sample.vxError < 1e-12 && sample.vyError < 1e-12 && sample.yawError < 1e-12);
   assert.equal(sample.upright, true);
+  qpos[2] = 0.28;
+  assert.equal(telemetry(qpos, qvel, bodyTarget).upright, false);
   qpos[2] = 0.1;
   assert.equal(telemetry(qpos, qvel, bodyTarget).upright, false);
 });

@@ -52,13 +52,19 @@ def test_reset_banks_and_amp_windows(sim):
     world = sim.world(jax.random.PRNGKey(0))
     assert world.rand.shape == (16, 8) and world.act.effort.shape == (16, env.J)
     assert world.obs_delay.shape == world.act_delay.shape == (16,)
-    assert bool(jnp.all((world.obs_delay >= 0) & (world.obs_delay <= 2)))
-    assert bool(jnp.all((world.act_delay >= 0) & (world.act_delay <= 2)))
+    assert bool(jnp.all((world.obs_delay >= 0) & (world.obs_delay <= env.OBS_DELAY_STEPS[1])))
+    assert bool(jnp.all((world.act_delay >= 0) & (world.act_delay <= env.ACT_DELAY_STEPS[1])))
+    # continuous, not a discrete choice among whole steps
+    assert bool(jnp.any((world.act_delay % 1.0) > 1e-3))
     assert world.body_mass.shape == (16, sim.m.nbody) and world.body_inertia.shape == (16, sim.m.nbody, 3)
     assert world.actuator_forcerange.shape == (16, env.J, 2)
     np.testing.assert_allclose(np.asarray(world.actuator_forcerange[..., 1]), np.asarray(world.act.effort), rtol=1e-6)
-    mass_ratio = np.asarray(world.body_mass[:, sim.torso]) / sim.m.body_mass[sim.torso]
-    assert np.all((mass_ratio >= env.MASS_SCALE[0]) & (mass_ratio <= env.MASS_SCALE[1]))
+    mass_ratio = np.asarray(world.body_mass[:, 1:]) / sim.m.body_mass[None, 1:]  # body 0 is the massless world body
+    lo, hi = env.MASS_SCALE
+    amp_max = float(np.max(sim.mass_amp[1:]))
+    assert np.all((mass_ratio >= lo * (1 - amp_max)) & (mass_ratio <= hi * (1 + amp_max)))
+    # the per-link term must actually vary across bodies inside one environment
+    assert np.all(np.std(mass_ratio, axis=1) > 1e-4)
     qpos, qvel, was_up = sim._fresh(jax.random.PRNGKey(1), world)
     assert qpos.shape == (16, 7 + env.J) and qvel.shape == (16, 6 + env.J)
     assert bool(jnp.isfinite(qpos).all() and jnp.isfinite(qvel).all())
@@ -107,7 +113,7 @@ def test_native_assets_and_command_envelope(sim):
     manifest = json.loads((ROOT / "assets/roborigo/build_manifest.json").read_text(encoding="utf-8"))
     assert manifest["native_meshes"] and len(manifest["mesh_sha256"]) == 22
     assert np.isclose(manifest["default_height"], env.DEFAULT_HEIGHT, atol=1e-9)
-    assert np.isclose(manifest["source_total_mass"], 9.2360889609224, atol=1e-9)
+    assert np.isclose(manifest["source_total_mass"], 10.0, atol=1e-9)
     for filename, expected in manifest["mesh_sha256"].items():
         assert hashlib.sha256((ROOT / "assets/roborigo/meshes" / filename).read_bytes()).hexdigest() == expected
 
@@ -133,8 +139,9 @@ def test_urdf_mechanics_match_compiled_mjcf(sim):
         name = link.get("name")
         body = sim.m.body(f"robot_{name}")
         source = link.find("inertial")
-        np.testing.assert_allclose(sim.m.body_mass[body.id], float(source.find("mass").get("value")), atol=1e-9)
-        np.testing.assert_allclose(sim.m.body_ipos[body.id], [float(x) for x in source.find("origin").get("xyz").split()], atol=1e-9)
+        # the builder serialises mass, inertia and origins with 7 significant digits, so allow 1e-6
+        np.testing.assert_allclose(sim.m.body_mass[body.id], float(source.find("mass").get("value")), atol=1e-6)
+        np.testing.assert_allclose(sim.m.body_ipos[body.id], [float(x) for x in source.find("origin").get("xyz").split()], atol=1e-6)
         a = source.find("inertia").attrib
         tensor = np.array([[a["ixx"], a["ixy"], a["ixz"]],
                            [a["ixy"], a["iyy"], a["iyz"]],
@@ -143,14 +150,14 @@ def test_urdf_mechanics_match_compiled_mjcf(sim):
         mujoco.mju_quat2Mat(rotation, sim.m.body_iquat[body.id])
         rotation = rotation.reshape(3, 3)
         rebuilt = rotation @ np.diag(sim.m.body_inertia[body.id]) @ rotation.T
-        np.testing.assert_allclose(rebuilt, tensor, atol=1e-9)
+        np.testing.assert_allclose(rebuilt, tensor, atol=1e-6)
         if name == "base_link":
             continue
         joint = joints[name]
         origin = joint.find("origin")
-        np.testing.assert_allclose(sim.m.body_pos[body.id], [float(x) for x in origin.get("xyz").split()], atol=1e-9)
+        np.testing.assert_allclose(sim.m.body_pos[body.id], [float(x) for x in origin.get("xyz").split()], atol=1e-6)
         mj_joint = sim.m.joint(f"robot_{joint.get('name')}")
-        np.testing.assert_allclose(sim.m.jnt_axis[mj_joint.id], [float(x) for x in joint.find("axis").get("xyz").split()], atol=1e-9)
+        np.testing.assert_allclose(sim.m.jnt_axis[mj_joint.id], [float(x) for x in joint.find("axis").get("xyz").split()], atol=1e-6)
         limit = joint.find("limit")
         np.testing.assert_allclose(sim.m.jnt_range[mj_joint.id], [float(limit.get("lower")), float(limit.get("upper"))], atol=1e-9)
 
@@ -182,7 +189,7 @@ def test_world_model_inverse_updates_and_actor_reward_gradient(sim):
     from roborigo_rl_jax.terrain import TERRAIN_FEATURE_DIM
     x_terrain = nets.wm_inputs(S0, S0[0][:, 2], v0.soles, target, xi, jnp.zeros((n, TERRAIN_FEATURE_DIM)))
     assert x_terrain.shape[-1] == x.shape[-1] + TERRAIN_FEATURE_DIM
-    assert env.OBS_DIM == 288  # privileged features never change the deployed actor contract
+    assert env.OBS_DIM == 296  # four 74-D frames including the scheduled gait phase
     y = nets.wm_targets(S0, S1, env.DT)
 
     # The target/integrator pair must reconstruct the actual next state; a finite gradient alone cannot establish this.
