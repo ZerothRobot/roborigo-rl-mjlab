@@ -204,6 +204,29 @@ def test_rewards_and_amp_frame_shapes():
     np.testing.assert_allclose(np.asarray(ref["phase_joint_reference"]), 0.0, atol=1e-6)
     assert float(stance_ref["phase_joint_reference"].min()) > 0.0
 
+    # The source only limits maximum separation. Deployment additionally needs
+    # a per-foot inner boundary and a directional thigh-roll constraint.
+    nominal_y = foot_p.at[:, 0, 1].set(.095).at[:, 1, 1].set(-.095)
+    nominal_kin = kin._replace(foot_p=nominal_y)
+    nominal = terms(move_cmd, nominal_kin)
+    np.testing.assert_allclose(np.asarray(nominal["feet_adduction"]), 0., atol=1e-7)
+    inward_y = nominal_y.at[:, 0, 1].set(.055).at[:, 1, 1].set(-.035)
+    inward = terms(move_cmd, nominal_kin._replace(foot_p=inward_y))
+    np.testing.assert_allclose(np.asarray(inward["feet_adduction"]), 1.2, rtol=1e-6)
+    inward_q = S[4].at[:, 1].set(-.10).at[:, 7].set(.10)
+    inward_S = (S[0], S[1], S[2], S[3], inward_q, S[5])
+    rolled = terms(move_cmd, nominal_kin, state=inward_S)
+    np.testing.assert_allclose(np.asarray(rolled["thigh_adduction"]), 2.25, rtol=1e-6)
+    outward_q = S[4].at[:, 1].set(.10).at[:, 7].set(-.10)
+    outward_S = (S[0], S[1], S[2], S[3], outward_q, S[5])
+    outward = terms(move_cmd, nominal_kin, state=outward_S)
+    np.testing.assert_allclose(np.asarray(outward["thigh_adduction"]), 0., atol=1e-7)
+    idle_inward = terms(jnp.zeros((N, 3)), nominal_kin._replace(foot_p=inward_y), state=inward_S)
+    assert float(idle_inward["feet_adduction"].min()) > 0.
+    assert float(idle_inward["thigh_adduction"].min()) > 0.
+    np.testing.assert_allclose(np.asarray(fallen["feet_adduction"]), 0., atol=1e-7)
+    np.testing.assert_allclose(np.asarray(fallen["thigh_adduction"]), 0., atol=1e-7)
+
     # Action-rate uses raw policy-action units, exactly like MjLab.
     ar = env.reward_terms(S, S, kin, jnp.ones((N, env.J)), zeros_a, move_cmd, jnp.zeros(N, bool), jnp.zeros(N),
                           contact, jnp.zeros(N), q_soft, phase=phase0)["action_rate"]

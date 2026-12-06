@@ -118,6 +118,11 @@ FOOT_AIR_TARGET = .26
 FOOT_LATERAL_MAX = .17
 FOOT_LATERAL_TARGET = np.array([.095, -.095], np.float32)
 FOOT_LATERAL_TOL = .04
+# Deployment correction: keep each foot on its own side while upright.  The
+# nominal stand is about +/-0.09 m; 0.075 m leaves room for natural stepping
+# without permitting the measured 0.03--0.06 m inward placements.
+FOOT_INNER_MIN = .075
+THIGH_ADDUCT_LIMIT = .04  # default is left -0.02 / right +0.02 rad
 ARM_AMP_BASE = .08
 ARM_AMP_GAIN = .40
 ARM_AMP_MAX = .30
@@ -368,6 +373,9 @@ WEIGHTS = {
     "arm_swing": 0.0,  # stage 2: restore the source +0.8 only after stable walking
     # Additional recovery and simulator-safety terms; no locomotion AMP is mixed in.
     "rise": -1.0, "self_collision": -.1, "termination": -200.0,
+    # Append deployment corrections so all previous reward-part indices remain
+    # stable in old logs/checkpoints.  They do not change the actor observation.
+    "feet_adduction": -2.0, "thigh_adduction": -.5,
 }
 WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)
 TERMS = tuple(WEIGHTS)
@@ -486,6 +494,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     if kin.foot_p is None:
         lateral_limit = jnp.zeros_like(moving_up)
         lateral_path = jnp.zeros_like(moving_up)
+        feet_adduction = jnp.zeros_like(moving_up)
     else:
         delta_y = kin.foot_p[:, 0, 1] - kin.foot_p[:, 1, 1]
         excess = jnp.clip(jnp.abs(delta_y) - FOOT_LATERAL_MAX, 0.0, None)
@@ -493,6 +502,16 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
         lateral_error = jnp.abs(kin.foot_p[..., 1] - FOOT_LATERAL_TARGET)
         lateral_excess = jnp.clip(lateral_error - FOOT_LATERAL_TOL, 0.0, None)
         lateral_path = jnp.sum(jnp.square(lateral_excess / FOOT_LATERAL_TOL) * swing, -1)
+        foot_y = kin.foot_p[..., 1]
+        inward = (jnp.clip(FOOT_INNER_MIN - foot_y[:, 0], 0.0, None)
+                  + jnp.clip(foot_y[:, 1] + FOOT_INNER_MIN, 0.0, None))
+        feet_adduction = inward * currently_up / .05
+    # Positive left roll and negative right roll abduct the legs.  Penalize
+    # only the opposite, inward directions beyond the small nominal-pose band;
+    # outward abduction remains governed by the existing foot-distance limit.
+    thigh_inward = (jnp.clip(-THIGH_ADDUCT_LIMIT - q1[:, 1], 0.0, None)
+                    + jnp.clip(q1[:, 7] - THIGH_ADDUCT_LIMIT, 0.0, None))
+    thigh_adduction = jnp.square(thigh_inward / .08) * currently_up
     # Student v5 arm reference: speed-dependent cosine target in joint space.
     # It is disabled in stage 1 because v5 resumed from a stable walker whereas
     # this run starts from scratch; the formula is retained for stage 2.
@@ -515,6 +534,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
         "swing_lateral_path": lateral_path, "arm_swing": arm_swing,
         "rise": rec * (2.0 * low + 2.0 * tilt),
         "self_collision": collisions, "termination": terminated,
+        "feet_adduction": feet_adduction, "thigh_adduction": thigh_adduction,
     }
 
 
