@@ -406,8 +406,9 @@ class RoboRigoRL:
             footstep1, _, _ = env.footstep_step(footstep, v1.kin.foot_h, contact1)
             phase, _, _ = env.gait_state(t1, c_obs, recovering)
             terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, contact1, zeros, sim.q_soft,
-                                     clearance_target=v1.swing_target, footstep=footstep, phase=phase)
-            r = sum(env.weighted(terms).values())
+                                     clearance_target=v1.swing_target, footstep=footstep, phase=phase,
+                                     terrain_adaptive=sim.course is not None)
+            r = sum(env.weighted(terms, terrain_adaptive=sim.course is not None).values())
             if use_amp:  # the gates of the two styles at this step: the locomotion one while up, the get-up one while not yet up
                 frame1 = amp.frame(S1, sim.key_positions(S1[0], S1[1], S1[4]))
                 moving = (jnp.linalg.norm(c_obs[:, :2], axis=-1) + jnp.abs(c_obs[:, 2]) > 0.05).astype(jnp.float32)

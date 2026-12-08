@@ -377,6 +377,16 @@ WEIGHTS = {
     # stable in old logs/checkpoints.  They do not change the actor observation.
     "feet_adduction": -2.0, "thigh_adduction": -.5,
 }
+# Rough terrain keeps the Gen3 objective but must not force flat-ground foot
+# geometry.  Clearance uses the course's per-foot obstacle target and its
+# original shortfall weight; the scheduled-contact terms remain as weaker
+# priors rather than preventing early/late or terrain-aligned landings.
+ROUGH_WEIGHTS = {
+    "foot_gait": .25,
+    "foot_clearance": -.25,
+    "feet_air_time": .20,
+    "swing_foot_orientation": -.15,
+}
 WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)
 TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = .35
@@ -423,12 +433,14 @@ class Kin(NamedTuple):
 
 def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, contact, collisions, q_soft,
                  clearance_target=FOOT_CLEARANCE, footstep: FootstepState | None = None, phase=None,
-                 foot_force=None):
+                 foot_force=None, terrain_adaptive=False):
     """Student-Gen3 v5 reward semantics, with recovery terms gated separately.
 
     phase is the scheduled (left,right) phase in [0,1), not contact-derived swing.
     foot_force is the real net contact-force magnitude per foot; imagination passes
     zero because its contact model has no force channel. Other terms share logic.
+    terrain_adaptive consumes the course's per-foot obstacle clearance instead of
+    the flat-ground half-sine target. Excess clearance is intentionally free.
     """
     _, R1, v1, w1, q1, qd1 = S1
     rec = recovering.astype(jnp.float32)
@@ -456,7 +468,13 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     gait = jnp.mean((expected_contact == hard_contact).astype(jnp.float32), -1) * moving_up
     swing_progress = jnp.clip((phase - GAIT_STANCE) / (1.0 - GAIT_STANCE), 0.0, 1.0)
     h_des = jnp.min(kin.foot_h, axis=-1, keepdims=True) + FOOT_CLEARANCE * jnp.sin(jnp.pi * swing_progress)
-    clearance = jnp.sum(jnp.square((kin.foot_h - h_des) / FOOT_CLEARANCE) * swing, -1)
+    flat_clearance = jnp.sum(jnp.square((kin.foot_h - h_des) / FOOT_CLEARANCE) * swing, -1)
+    swing_target = jnp.asarray(clearance_target, jnp.float32)
+    if swing_target.ndim == kin.foot_h.ndim - 1:
+        swing_target = swing_target[..., None]
+    rough_clearance = jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
+                              * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up
+    clearance = rough_clearance if terrain_adaptive else flat_clearance
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * (contact > .5), -1) * moving_up
     if footstep is None:
         first_contact = jnp.zeros_like(contact)
@@ -538,8 +556,9 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     }
 
 
-def weighted(terms):
-    return {k: DT * WEIGHTS[k] * terms[k] for k in TERMS}
+def weighted(terms, terrain_adaptive=False):
+    weights = ROUGH_WEIGHTS if terrain_adaptive else {}
+    return {k: DT * weights.get(k, WEIGHTS[k]) * terms[k] for k in TERMS}
 
 
 # ------------------------------------------------------------------ domain randomization (at start-up, once per env)

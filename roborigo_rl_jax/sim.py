@@ -579,8 +579,12 @@ class Sim:
 
     # ------------------------------------------------------------------ physics
     def contact_stats(self, data):
-        """Of the solver's current contacts: foot-ground contact (N, 2), self-collision above 10 N (N,), and a floor contact above 1 N on a
-        termination body (N,)."""
+        """Decode geometric foot contact separately from net force.
+
+        Gait/contact-time logic uses any active foot-ground contact, matching the
+        geometric contact in imagination. Net force is reserved for soft landing;
+        it must not redefine a light terrain touch as flight.
+        """
         im, N = data._impl, self.N
         valid = jnp.arange(im.contact__dist.shape[0]) < im.nacon[0]
         w, rows = jnp.clip(im.contact__worldid, 0, N - 1), im.contact__efc_address
@@ -599,13 +603,14 @@ class Sim:
         fside = jnp.maximum(side[g0], side[g1])
         foot = valid & is_ground & (fside >= 0)
         net_foot = jnp.zeros((N, 2, 3)).at[w, jnp.maximum(fside, 0)].add(jnp.where(foot[:, None], force_w, 0.0))
-        found = jnp.linalg.norm(net_foot, axis=-1)
+        force = jnp.linalg.norm(net_foot, axis=-1)
+        found = jnp.zeros((N, 2)).at[w, jnp.maximum(fside, 0)].max(foot.astype(jnp.float32))
         terrain_found = jnp.zeros((N,)).at[w].max((foot & on_terrain).astype(jnp.float32))
         selfc = valid & robot[g0] & robot[g1] & (force_mag > env.SELF_FORCE)
         hit = jnp.zeros((N,)).at[w].max(selfc.astype(jnp.float32))
         tc = valid & is_ground & (term[g0] | term[g1]) & (force_mag > env.CONTACT_FORCE)
         touch = jnp.zeros((N,)).at[w].max(tc.astype(jnp.float32)) > 0
-        return found, hit, touch, terrain_found
+        return force, found, hit, touch, terrain_found
 
     def physics(self, world: World, data, target):
         """4 substeps with the actuator's control recomputed before each; the feet's contact and the termination contact after the last
@@ -616,12 +621,12 @@ class Sim:
         def sub(carry, _):
             d, hits, overflow = carry
             d = step(mx, d, env.actuator_ctrl(d.qpos[:, self.qa], d.qvel[:, self.va], target, world.act))
-            found, hit, touch, terrain_found = self.contact_stats(d)
+            force, found, hit, touch, terrain_found = self.contact_stats(d)
             overflow = jnp.bitwise_or(overflow, jnp.bitwise_or.reduce(d._impl.overflow))
-            return (d, hits + hit, overflow), (found, touch, terrain_found)
+            return (d, hits + hit, overflow), (force, found, touch, terrain_found)
 
-        (data, hits, overflow), (found, touch, terrain_found) = jax.lax.scan(sub, (data, jnp.zeros((self.N,)), jnp.zeros((), jnp.int32)), None, length=env.DECIMATION)
-        return data, found[-1], hits, touch[-1], overflow, terrain_found[-1]
+        (data, hits, overflow), (force, found, touch, terrain_found) = jax.lax.scan(sub, (data, jnp.zeros((self.N,)), jnp.zeros((), jnp.int32)), None, length=env.DECIMATION)
+        return data, force[-1], found[-1], hits, touch[-1], overflow, terrain_found[-1]
 
     # ------------------------------------------------------------------ one policy step
     def step(self, s: State, action, clean=None):
@@ -630,8 +635,7 @@ class Sim:
         a = action.astype(jnp.float32)
         executed = env.action_with_delay(a, s.a_last, s.world.act_delay, s.a_last_prev)
         target = env.joint_target(executed, s.world.bias)
-        data, foot_force, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
-        contact = foot_force > 1.0
+        data, foot_force, contact, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
         S0, S1 = unflatten(s.data.qpos, s.data.qvel), unflatten(data.qpos, data.qvel)
         t = s.t + 1
         v = self.view_state(S1, s.terrain_origin)
@@ -647,8 +651,9 @@ class Sim:
         footstep1, _, _ = env.footstep_step(s.footstep, v.kin.foot_h, contact)
         phase, _, _ = env.gait_state(t, s.c_obs, ~was_up1)
         terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, q_soft,
-                                 clearance_target=v.swing_target, footstep=s.footstep, phase=phase, foot_force=foot_force)
-        parts = env.weighted(terms)
+                                 clearance_target=v.swing_target, footstep=s.footstep, phase=phase, foot_force=foot_force,
+                                 terrain_adaptive=self.course is not None)
+        parts = env.weighted(terms, terrain_adaptive=self.course is not None)
         parts = jnp.where(diverged[:, None], 0.0, jnp.stack([parts[k] for k in env.TERMS], -1))
         reward = parts.sum(-1)
         done = terminated | timeout
