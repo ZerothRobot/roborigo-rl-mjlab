@@ -382,10 +382,18 @@ WEIGHTS = {
 # original shortfall weight; the scheduled-contact terms remain as weaker
 # priors rather than preventing early/late or terrain-aligned landings.
 ROUGH_WEIGHTS = {
+    # From-scratch terrain learning needs displacement before it can refine the
+    # flat-ground gait.  Keep action smoothing at the original terrain weight;
+    # orientation already limits excessive tilt without also forbidding the
+    # roll/pitch rates required to negotiate edges and slopes.
+    "action_rate": -.01,
+    "body_ang_vel": 0.0,
+    "body_pitch_roll_ang_vel": 0.0,
     "foot_gait": .25,
     "foot_clearance": -.25,
     "feet_air_time": .20,
-    "swing_foot_orientation": -.15,
+    "phase_joint_reference": -.06,
+    "swing_foot_orientation": 0.0,
 }
 WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)
 TERMS = tuple(WEIGHTS)

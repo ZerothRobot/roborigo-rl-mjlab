@@ -191,8 +191,15 @@ def test_rewards_and_amp_frame_shapes():
     rough_weighted = env.weighted(rough, terrain_adaptive=True)
     np.testing.assert_allclose(np.asarray(rough_weighted["foot_clearance"]), -.25 * env.DT * .065, rtol=1e-6)
     assert np.isclose(env.ROUGH_WEIGHTS["feet_air_time"], .20 * env.WEIGHTS["feet_air_time"])
-    assert np.isclose(env.ROUGH_WEIGHTS["swing_foot_orientation"], .10 * env.WEIGHTS["swing_foot_orientation"])
+    assert np.isclose(env.ROUGH_WEIGHTS["phase_joint_reference"], .10 * env.WEIGHTS["phase_joint_reference"])
     assert np.isclose(env.ROUGH_WEIGHTS["foot_gait"], .50 * env.WEIGHTS["foot_gait"])
+    assert env.ROUGH_WEIGHTS["action_rate"] == -.01
+    assert env.ROUGH_WEIGHTS["body_ang_vel"] == 0.
+    assert env.ROUGH_WEIGHTS["body_pitch_roll_ang_vel"] == 0.
+    assert env.ROUGH_WEIGHTS["swing_foot_orientation"] == 0.
+    np.testing.assert_allclose(np.asarray(rough_weighted["swing_foot_orientation"]), 0., atol=1e-7)
+    np.testing.assert_allclose(np.asarray(rough_weighted["action_rate"]), env.DT * -.01 * rough["action_rate"])
+    np.testing.assert_allclose(np.asarray(env.weighted(rough)["action_rate"]), env.DT * env.WEIGHTS["action_rate"] * rough["action_rate"])
 
     tilted_up = foot_up.at[:, 0, :].set(jnp.asarray([np.sin(.2), 0., np.cos(.2)]))
     tilted = terms(move_cmd, target_kin._replace(foot_up=tilted_up), phase, jnp.tile(jnp.asarray([0., 1.]), (N, 1)))
