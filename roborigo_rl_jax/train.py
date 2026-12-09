@@ -420,7 +420,7 @@ class RoboRigoRL:
                 frame1, gate = jnp.zeros((B, 1)), jnp.zeros((B, 2))
             cmd1 = env.tick(cmd, k_c)
             c1 = env.command(cmd1, S1[1])
-            _, _, phase_obs = env.gait_state(t1, c1, recovering)
+            _, _, phase_obs = env.gait_state(t1, c1, recovering, actor_phase=sim.course is None)
             frame = env.obs_frame(S1, a, c1, k_o, phase_obs=phase_obs)
             packet = env.observation_with_delay(raw_frame, frame, obs_delay, previous2=raw_frame_prev)
             hist1 = env.push_frame(hist, packet)

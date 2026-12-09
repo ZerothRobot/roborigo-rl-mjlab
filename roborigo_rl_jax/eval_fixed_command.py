@@ -80,7 +80,8 @@ def main():
                       jnp.full((a.n,), 1e6), jnp.ones(3, jnp.float32))  # fmt: skip
         S = unflatten(qpos, qvel)
         c_obs = env.command(cmd, S[1])
-        _, _, phase_obs = env.gait_state(jnp.zeros((a.n,), jnp.int32), c_obs, jnp.zeros((a.n,), bool))
+        _, _, phase_obs = env.gait_state(jnp.zeros((a.n,), jnp.int32), c_obs, jnp.zeros((a.n,), bool),
+                                         actor_phase=sim.course is None)
         frame = env.obs_frame(S, jnp.zeros((a.n, env.J)), c_obs, phase_obs=phase_obs)
         s = s._replace(data=data, cmd=cmd, c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)),
                        a_last=jnp.zeros((a.n, env.J)), a_ode=jnp.zeros((a.n, env.J)),
@@ -95,7 +96,7 @@ def main():
             if a.nominal:
                 S2 = unflatten(s.data.qpos, s.data.qvel)
                 clean_cmd = env.command(s.cmd, S2[1])
-                _, _, clean_phase = env.gait_state(s.t, clean_cmd, ~s.was_up)
+                _, _, clean_phase = env.gait_state(s.t, clean_cmd, ~s.was_up, actor_phase=sim.course is None)
                 clean = env.obs_frame(S2, s.a_last, clean_cmd, phase_obs=clean_phase)
                 s = s._replace(obs=s.obs.at[:, -(env.OBS_DIM // env.HIST):].set(clean))
             jax.block_until_ready(s.data.qpos)

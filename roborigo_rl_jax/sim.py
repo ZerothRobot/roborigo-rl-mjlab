@@ -572,7 +572,7 @@ class Sim:
             s = s._replace(t=jnp.where(s.down, 0, jax.random.randint(k_t, (N,), 0, env.MAX_EPISODE)))
         S = unflatten(s.data.qpos, s.data.qvel)
         c_obs = env.command(s.cmd, S[1])
-        _, _, phase_obs = env.gait_state(s.t, c_obs, ~s.was_up)
+        _, _, phase_obs = env.gait_state(s.t, c_obs, ~s.was_up, actor_phase=self.course is None)
         frame = env.obs_frame(S, s.a_last, c_obs, k_obs, imu=(s.world.imu_tilt, s.world.gyro_bias), phase_obs=phase_obs)
         return s._replace(c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)), raw_frame=frame,
                           raw_frame_prev=jnp.array(frame, copy=True))  # distinct buffers: compiled collection donates both histories
@@ -703,7 +703,7 @@ class Sim:
         stats["pushes"] = push.sum().astype(jnp.float32)
         S2 = unflatten(s1.data.qpos, s1.data.qvel)
         c_obs = env.command(cmd, S2[1])
-        _, _, phase_obs = env.gait_state(s1.t, c_obs, ~s1.was_up)
+        _, _, phase_obs = env.gait_state(s1.t, c_obs, ~s1.was_up, actor_phase=self.course is None)
         frame = env.obs_frame(S2, s1.a_last, c_obs, k_obs, imu=(s1.world.imu_tilt, s1.world.gyro_bias), phase_obs=phase_obs)
         packet = env.observation_with_delay(s.raw_frame, frame, s.world.obs_delay, done, s.raw_frame_prev)
         obs = env.push_frame(s.obs, packet, done)

@@ -266,11 +266,13 @@ OBS_DIM = HIST * FRAME_DIM  # 296 for the Gen3-aligned contract
 _NOISE = np.concatenate([np.full(3, 0.2), np.full(3, 0.05), np.zeros(5), np.full(J, 0.01), np.full(J, 0.5), np.zeros(J)]).astype(np.float32)
 
 
-def gait_state(t, cmd, recovering):
+def gait_state(t, cmd, recovering, actor_phase=True):
     """Scheduled gait phase and its actor observation, shared by sim and imagination.
 
     The clock never slows at low speed: low-speed locomotion uses shorter steps,
     not longer single support. Standing and not-yet-recovered episodes hide phase.
+    Terrain keeps the phase for gait rewards but masks its actor observation: the
+    clock prior otherwise suppresses terrain-driven step placement and progress.
     """
     moving = jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2]) > .1
     active = moving & ~recovering
@@ -280,7 +282,7 @@ def gait_state(t, cmd, recovering):
     obs = jnp.stack((jnp.sin(angle), jnp.cos(angle)), -1)
     # The source observation uses the norm of the full three-dimensional command;
     # its reward gates use ||xy|| + |yaw|. They differ only around the 0.1 threshold.
-    obs_active = (jnp.linalg.norm(cmd, axis=-1) >= .1) & ~recovering
+    obs_active = (jnp.linalg.norm(cmd, axis=-1) >= .1) & ~recovering & actor_phase
     return phase, active, jnp.where(obs_active[:, None], obs, 0.0)
 
 
