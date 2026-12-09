@@ -652,7 +652,7 @@ class Sim:
         phase, _, _ = env.gait_state(t, s.c_obs, ~was_up1)
         terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, q_soft,
                                  clearance_target=v.swing_target, footstep=s.footstep, phase=phase, foot_force=foot_force,
-                                 terrain_adaptive=self.course is not None, diagnostics=self.course is not None)
+                                 terrain_adaptive=self.course is not None)
         parts = env.weighted(terms, terrain_adaptive=self.course is not None)
         parts = jnp.where(diverged[:, None], 0.0, jnp.stack([parts[k] for k in env.TERMS], -1))
         reward = parts.sum(-1)

@@ -140,11 +140,10 @@ def test_rewards_and_amp_frame_shapes():
     contact = jnp.ones((N, 2))
     q_soft = jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3)
 
-    def terms(c, k=kin, ph=phase0, ct=contact, fs=None, force=None, state=S, ctarget=env.FOOT_CLEARANCE,
-              terrain=False, diagnostics=False):
+    def terms(c, k=kin, ph=phase0, ct=contact, fs=None, force=None, state=S, ctarget=env.FOOT_CLEARANCE, terrain=False):
         return env.reward_terms(S, state, k, zeros_a, zeros_a, c, jnp.zeros(N, bool), jnp.zeros(N), ct,
                                 jnp.zeros(N), q_soft, clearance_target=ctarget, footstep=fs, phase=ph, foot_force=force,
-                                terrain_adaptive=terrain, diagnostics=diagnostics)
+                                terrain_adaptive=terrain)
 
     assert set(terms(cmd)) == set(env.TERMS)
     assert all(v.shape == (N,) and bool(jnp.isfinite(v).all()) for v in terms(cmd).values())
@@ -194,16 +193,9 @@ def test_rewards_and_amp_frame_shapes():
     np.testing.assert_allclose(np.asarray(above["foot_clearance"]), 0., atol=1e-7)
     rough_weighted = env.weighted(rough, terrain_adaptive=True)
     np.testing.assert_allclose(np.asarray(rough_weighted["foot_clearance"]), -.25 * env.DT * .065, rtol=1e-6)
-    for redundant in ("foot_gait", "feet_air_time", "phase_joint_reference", "feet_lateral_distance", "swing_lateral_path"):
-        assert env.ROUGH_WEIGHTS[redundant] == 0.
-        np.testing.assert_allclose(np.asarray(rough[redundant]), 0., atol=1e-7)
-        np.testing.assert_allclose(np.asarray(rough_weighted[redundant]), 0., atol=1e-7)
-    # Real collection retains full diagnostics while imagination skips their
-    # graphs and weights. Deployment-relevant clearance is unchanged.
-    rough_diag = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True, diagnostics=True)
-    np.testing.assert_allclose(np.asarray(rough_diag["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
-    assert float(rough_diag["foot_gait"].min()) >= 0.
-    assert float(rough_diag["phase_joint_reference"].min()) > 0.
+    assert np.isclose(env.ROUGH_WEIGHTS["feet_air_time"], .20 * env.WEIGHTS["feet_air_time"])
+    assert np.isclose(env.ROUGH_WEIGHTS["phase_joint_reference"], .10 * env.WEIGHTS["phase_joint_reference"])
+    assert np.isclose(env.ROUGH_WEIGHTS["foot_gait"], .50 * env.WEIGHTS["foot_gait"])
     assert env.ROUGH_WEIGHTS["action_rate"] == -.01
     assert env.ROUGH_WEIGHTS["body_ang_vel"] == 0.
     assert env.ROUGH_WEIGHTS["body_pitch_roll_ang_vel"] == 0.

@@ -117,6 +117,7 @@ class Config:
     warmup_steps: int = 32
     wm_only_iters: int = 200  # iterations that fit only the world model
     # world model
+    wm_policy: int = 1  # 1: imagined BPTT policy gradients; 0: real-PPO-only ablation (requires critic and PPO)
     wm_hidden: str = "512,512,512"
     wm_window: int = 8  # open-loop window of the world-model loss
     wm_batches: int = 3
@@ -182,8 +183,11 @@ class RoboRigoRL:
                 self.getup_demos = GetupDemos(c.amp_getup_dir, self.sim, c.amp_frames)
             self.amp_envs = np.nonzero(~((np.arange(c.num_envs) * c.det_share) % 1.0 >= c.det_share))[0].astype(np.int32)
         self.use_critic = bool(c.critic)
+        self.wm_policy = bool(c.wm_policy)
         self.ppo = c.ppo_frac > 0
-        self.B_im = int(round((1 - c.ppo_frac) * c.pi_batch)) if self.ppo else c.pi_batch  # imagined rollouts per update
+        self.B_im = (int(round((1 - c.ppo_frac) * c.pi_batch)) if self.ppo else c.pi_batch) if self.wm_policy else 0
+        if not self.wm_policy:
+            assert self.ppo and self.use_critic, "real-PPO-only ablation needs --critic 1 and --ppo_frac > 0"
         if self.ppo:
             assert self.use_critic, "the PPO advantages need the critic (--critic 1)"
             noisy = np.nonzero((np.arange(c.num_envs) * c.det_share) % 1.0 >= c.det_share)[0]
@@ -403,17 +407,11 @@ class RoboRigoRL:
             d = jnp.where(up, self.termination(v1.reward_clearance), self.termination_down(t1, v1.kin.base_h, S1[1]))
             recovering = ~up1
             contact1 = sim.soft_contact(v1.reward_soles)
-            if sim.course is None:
-                footstep1, _, _ = env.footstep_step(footstep, v1.kin.foot_h, contact1)
-                phase, _, _ = env.gait_state(t1, c_obs, recovering)
-            else:
-                # Rough terrain leaves gait style to AMP. Its explicit training
-                # constraints are clearance, slip and adduction; full gait terms
-                # remain real-collector diagnostics, not imagined BPTT work.
-                footstep1, phase = footstep, None
+            footstep1, _, _ = env.footstep_step(footstep, v1.kin.foot_h, contact1)
+            phase, _, _ = env.gait_state(t1, c_obs, recovering)
             terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, contact1, zeros, sim.q_soft,
-                                     clearance_target=v1.swing_target, footstep=footstep if sim.course is None else None,
-                                     phase=phase, terrain_adaptive=sim.course is not None)
+                                     clearance_target=v1.swing_target, footstep=footstep, phase=phase,
+                                     terrain_adaptive=sim.course is not None)
             r = sum(env.weighted(terms, terrain_adaptive=sim.course is not None).values())
             if use_amp:  # the gates of the two styles at this step: the locomotion one while up, the get-up one while not yet up
                 frame1 = amp.frame(S1, sim.key_positions(S1[0], S1[1], S1[4]))
@@ -535,7 +533,12 @@ class RoboRigoRL:
         mean = (adv * mask).sum() / jnp.maximum(mask.sum(), 1.0)
         std = jnp.sqrt(((adv - mean) ** 2 * mask).sum() / jnp.maximum(mask.sum(), 1.0)) + 1e-6
         out = {"obs": w["obs"][tr], "a_ode": w["a_ode"][tr], "a": w["a"][tr], "mu": w["mu"][tr], "adv": (adv - mean) / std, "mask": mask}
-        out = jax.lax.stop_gradient({k: flat(v) for k, v in out.items()})
+        out = {k: flat(v) for k, v in out.items()}
+        # Pure-PPO ablations fit the same critic on real rather than imagined
+        # trajectories. Extra entries are ignored by ppo_loss.
+        out["traj"] = (cin.reshape(L + 1, n, -1), r, done)
+        out["v_end"] = jnp.mean(V[-1])
+        out = jax.lax.stop_gradient(out)
         return out, {"ppo_r": (r * mask).sum() / jnp.maximum(mask.sum(), 1.0)}
 
     def ppo_loss(self, pi, obs_norm, b):
@@ -553,7 +556,13 @@ class RoboRigoRL:
     def policy_update(self, carry, start, key, ppo_b=None):
         c = self.cfg
         micro = min(c.pi_micro, self.B_im)
-        if micro == 1:
+        if not self.wm_policy:
+            grads = jax.tree.map(jnp.zeros_like, carry["pi"])
+            aux = {"G": jnp.zeros(()), "r": jnp.zeros(()), "surv": jnp.zeros(()),
+                   "rec_im": jnp.zeros(()), "v_end": ppo_b["v_end"]}
+            if self.amp:
+                aux["r_amp"] = jnp.zeros(())
+        elif micro == 1:
             (_, aux), grads = jax.value_and_grad(self.imagine, has_aux=True)(carry["pi"], carry["wm"], carry["wm_b"], carry["obs_norm"], start,
                                                                              jax.random.split(key, c.horizon), carry.get("amp"), carry.get("critic"),
                                                                              carry.get("amp_up"))  # fmt: skip
@@ -606,8 +615,13 @@ class RoboRigoRL:
             nb, npp = norm(grads), norm(gp)
             cos_bp = dot(grads, gp) / (nb * npp + 1e-12)
             cos_half = dot(g0, g1) / (norm(g0) * norm(g1) + 1e-12)
-            scale = self.ppo_w * nb / (npp + 1e-8)
-            grads = jax.tree.map(lambda a, b: a + scale * b, grads, gp)
+            if self.wm_policy:
+                scale = self.ppo_w * nb / (npp + 1e-8)
+                grads = jax.tree.map(lambda a, b: a + scale * b, grads, gp)
+            else:
+                # No artificial BPTT norm reference in the pure-PPO ablation.
+                grads = gp
+                cos_bp = jnp.zeros(())
             aux = {**aux, **paux, "ppo_gn": npp, "ppo_cos_bp": cos_bp, "ppo_cos_half": cos_half}
         grads, gn = optim.clip_by_global_norm(grads, c.pi_clip)
         finite = jnp.isfinite(gn)
@@ -619,7 +633,7 @@ class RoboRigoRL:
         avg = optim.ema(carry["avg"], pi, c.pi_ema, carry["it"] == c.wm_only_iters)
         out = {"pi": pi, "opt_pi": opt_pi, "avg": avg, "gn_ema": gn_ema, "nonfinite": carry["nonfinite"] + (~finite).astype(jnp.int32)}
         if self.use_critic:
-            x, r, d = aux.pop("traj")
+            x, r, d = (aux.pop("traj") if self.wm_policy else ppo_b["traj"])
             out["critic"], aux["vloss"] = critic.fit(carry["critic"], x, r, d, jax.random.fold_in(key, 5), c.gamma, c.lam, c.critic_lr, c.critic_epochs, c.critic_mb)
         return out, {**aux, "gn": gn, "gn_gated": (finite & ~ok).astype(jnp.float32)}
 
@@ -673,6 +687,8 @@ class RoboRigoRL:
         return out, stats
 
     def wm_iter(self, carry):
+        if not self.wm_policy:
+            return carry, {"wm": jnp.zeros(()), "wm8": jnp.zeros(())}
         c = self.cfg
         key, k_w = jax.random.split(carry["key"])
         carry, ws = jax.lax.scan(self.wm_update, {**carry, "key": key}, jax.random.split(k_w, c.wm_batches))
@@ -692,7 +708,8 @@ class RoboRigoRL:
 
             def one(sub, k):
                 k_s, k_u = jax.random.split(k)
-                return self.policy_update({**carry, **sub}, self.sample_starts(carry, k_s), k_u, ppo_b)
+                start = self.sample_starts(carry, k_s) if self.wm_policy else None
+                return self.policy_update({**carry, **sub}, start, k_u, ppo_b)
 
             sub, st = jax.lax.scan(one, sub, jax.random.split(k_p, c.pi_updates))
             return sub, {**jax.tree.map(jnp.mean, st), **pst}
