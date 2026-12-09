@@ -379,10 +379,10 @@ WEIGHTS = {
     # stable in old logs/checkpoints.  They do not change the actor observation.
     "feet_adduction": -2.0, "thigh_adduction": -.5,
 }
-# Rough terrain keeps the Gen3 objective but must not force flat-ground foot
-# geometry.  Clearance uses the course's per-foot obstacle target and its
-# original shortfall weight; the scheduled-contact terms remain as weaker
-# priors rather than preventing early/late or terrain-aligned landings.
+# Rough terrain delegates gait style to locomotion AMP. Explicit differentiable
+# rewards keep only deployment gaps AMP does not guarantee: obstacle-aware
+# clearance, planted-foot slip and inward leg adduction. Full gait terms remain
+# available as real-collector diagnostics without entering imagined BPTT.
 ROUGH_WEIGHTS = {
     # From-scratch terrain learning needs displacement before it can refine the
     # flat-ground gait.  Keep action smoothing at the original terrain weight;
@@ -391,11 +391,13 @@ ROUGH_WEIGHTS = {
     "action_rate": -.01,
     "body_ang_vel": 0.0,
     "body_pitch_roll_ang_vel": 0.0,
-    "foot_gait": .25,
+    "foot_gait": 0.0,
     "foot_clearance": -.25,
-    "feet_air_time": .20,
-    "phase_joint_reference": -.06,
+    "feet_air_time": 0.0,
+    "phase_joint_reference": 0.0,
     "swing_foot_orientation": 0.0,
+    "feet_lateral_distance": 0.0,
+    "swing_lateral_path": 0.0,
 }
 WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)
 TERMS = tuple(WEIGHTS)
@@ -443,7 +445,7 @@ class Kin(NamedTuple):
 
 def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, contact, collisions, q_soft,
                  clearance_target=FOOT_CLEARANCE, footstep: FootstepState | None = None, phase=None,
-                 foot_force=None, terrain_adaptive=False):
+                 foot_force=None, terrain_adaptive=False, diagnostics=False):
     """Student-Gen3 v5 reward semantics, with recovery terms gated separately.
 
     phase is the scheduled (left,right) phase in [0,1), not contact-derived swing.
@@ -468,46 +470,66 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     active = (jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2]) > .1).astype(jnp.float32)
     currently_up = alive * is_up(kin.base_h, R1).astype(jnp.float32)
     moving_up = active * currently_up
-    if phase is None:
+    core_terrain = terrain_adaptive and not diagnostics
+    if phase is None or core_terrain:
         phase = jnp.zeros((q1.shape[0], 2), jnp.float32)
     phase = jnp.asarray(phase, jnp.float32)
-    swing = (phase >= GAIT_STANCE).astype(jnp.float32) * moving_up[:, None]
-    stance = (phase < GAIT_STANCE).astype(jnp.float32) * moving_up[:, None]
-    expected_contact = stance > 0
-    hard_contact = contact >= .5
-    gait = jnp.mean((expected_contact == hard_contact).astype(jnp.float32), -1) * moving_up
-    swing_progress = jnp.clip((phase - GAIT_STANCE) / (1.0 - GAIT_STANCE), 0.0, 1.0)
-    h_des = jnp.min(kin.foot_h, axis=-1, keepdims=True) + FOOT_CLEARANCE * jnp.sin(jnp.pi * swing_progress)
-    flat_clearance = jnp.sum(jnp.square((kin.foot_h - h_des) / FOOT_CLEARANCE) * swing, -1)
-    swing_target = jnp.asarray(clearance_target, jnp.float32)
-    if swing_target.ndim == kin.foot_h.ndim - 1:
-        swing_target = swing_target[..., None]
-    rough_clearance = jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
-                              * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up
-    clearance = rough_clearance if terrain_adaptive else flat_clearance
+    if core_terrain:
+        # AMP is the only terrain gait-style prior. Keep just the explicit
+        # deployment constraints in the differentiable imagination objective.
+        swing = jnp.zeros((q1.shape[0], 2), jnp.float32)
+        swing_progress = jnp.zeros_like(swing)
+        gait = jnp.zeros_like(moving_up)
+        swing_target = jnp.asarray(clearance_target, jnp.float32)
+        if swing_target.ndim == kin.foot_h.ndim - 1:
+            swing_target = swing_target[..., None]
+        clearance = (jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
+                             * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up)
+    else:
+        swing = (phase >= GAIT_STANCE).astype(jnp.float32) * moving_up[:, None]
+        stance = (phase < GAIT_STANCE).astype(jnp.float32) * moving_up[:, None]
+        expected_contact = stance > 0
+        hard_contact = contact >= .5
+        gait = jnp.mean((expected_contact == hard_contact).astype(jnp.float32), -1) * moving_up
+        swing_progress = jnp.clip((phase - GAIT_STANCE) / (1.0 - GAIT_STANCE), 0.0, 1.0)
+        swing_target = jnp.asarray(clearance_target, jnp.float32)
+        if swing_target.ndim == kin.foot_h.ndim - 1:
+            swing_target = swing_target[..., None]
+        if terrain_adaptive:
+            clearance = (jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
+                                 * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up)
+        else:
+            h_des = jnp.min(kin.foot_h, axis=-1, keepdims=True) + FOOT_CLEARANCE * jnp.sin(jnp.pi * swing_progress)
+            clearance = jnp.sum(jnp.square((kin.foot_h - h_des) / FOOT_CLEARANCE) * swing, -1)
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * (contact > .5), -1) * moving_up
-    if footstep is None:
+    if core_terrain or footstep is None:
         first_contact = jnp.zeros_like(contact)
         current_air = jnp.zeros_like(contact)
         current_contact = jnp.zeros_like(contact)
     else:
         stepped, first_contact, _ = footstep_step(footstep, kin.foot_h, contact)
         current_air, current_contact = stepped.air, stepped.contact_time
-    in_contact = current_contact > 0.0
-    single_stance = jnp.mean(in_contact.astype(jnp.float32), axis=-1) == .5
-    in_mode_time = jnp.where(in_contact, current_contact, current_air)
-    mode_time = jnp.min(jnp.where(single_stance[:, None], in_mode_time, 0.0), axis=-1)
-    air_time = jnp.clip(FOOT_AIR_TARGET - jnp.abs(mode_time - FOOT_AIR_TARGET), min=0.0) * active * alive
-    force = jnp.zeros_like(contact) if foot_force is None else foot_force
-    soft_landing = jnp.sum(first_contact * force, -1) * active * alive
-    ids = jnp.asarray(PHASE_JOINT_IDS)
-    foot_ids = jnp.asarray([0, 0, 0, 1, 1, 1], jnp.int32)
-    swing_amp = jnp.sin(jnp.pi * swing_progress) * (phase >= GAIT_STANCE)
-    reference = jnp.asarray(POSTURE_Q, jnp.float32)[ids] + jnp.asarray(PHASE_JOINT_OFFSET, jnp.float32)[ids] * swing_amp[:, foot_ids]
-    joint_sq = jnp.square((q1[:, ids] - reference) / jnp.asarray(PHASE_JOINT_STD))
-    # The source evaluates all six joints in every moving step (stance reference
-    # is the v5 posture), then averages rather than summing only the swing leg.
-    phase_reference = jnp.mean(joint_sq, -1) * active * alive
+    if core_terrain:
+        air_time = jnp.zeros_like(moving_up)
+        soft_landing = jnp.zeros_like(moving_up)
+        phase_reference = jnp.zeros_like(moving_up)
+    else:
+        in_contact = current_contact > 0.0
+        single_stance = jnp.mean(in_contact.astype(jnp.float32), axis=-1) == .5
+        in_mode_time = jnp.where(in_contact, current_contact, current_air)
+        mode_time = jnp.min(jnp.where(single_stance[:, None], in_mode_time, 0.0), axis=-1)
+        air_time = jnp.clip(FOOT_AIR_TARGET - jnp.abs(mode_time - FOOT_AIR_TARGET), min=0.0) * active * alive
+        force = jnp.zeros_like(contact) if foot_force is None else foot_force
+        soft_landing = jnp.sum(first_contact * force, -1) * active * alive
+        ids = jnp.asarray(PHASE_JOINT_IDS)
+        foot_ids = jnp.asarray([0, 0, 0, 1, 1, 1], jnp.int32)
+        swing_amp = jnp.sin(jnp.pi * swing_progress) * (phase >= GAIT_STANCE)
+        reference = (jnp.asarray(POSTURE_Q, jnp.float32)[ids]
+                     + jnp.asarray(PHASE_JOINT_OFFSET, jnp.float32)[ids] * swing_amp[:, foot_ids])
+        joint_sq = jnp.square((q1[:, ids] - reference) / jnp.asarray(PHASE_JOINT_STD))
+        # The source evaluates all six joints in every moving step (stance reference
+        # is the v5 posture), then averages rather than summing only the swing leg.
+        phase_reference = jnp.mean(joint_sq, -1) * active * alive
     total_speed = jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2])
     std = jnp.where((total_speed < .1)[:, None], POSTURE_STAND_STD,
                     jnp.where((total_speed < 1.5)[:, None], POSTURE_STD, POSTURE_RUN_STD))
@@ -515,7 +537,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     stand_still = jnp.sum(jnp.square(q1 - POSTURE_Q), -1) * (1 - active) * alive
     # Both source body-rate terms use the world-frame x/y angular velocity.
     body_rate = jnp.sum(jnp.square(w1[:, :2]), -1) * currently_up
-    if kin.foot_up is None:
+    if core_terrain or kin.foot_up is None:
         foot_orientation = jnp.zeros_like(moving_up)
     else:
         foot_orientation = jnp.sum((1.0 - kin.foot_up[..., 2]) * swing, -1)
@@ -524,12 +546,16 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
         lateral_path = jnp.zeros_like(moving_up)
         feet_adduction = jnp.zeros_like(moving_up)
     else:
-        delta_y = kin.foot_p[:, 0, 1] - kin.foot_p[:, 1, 1]
-        excess = jnp.clip(jnp.abs(delta_y) - FOOT_LATERAL_MAX, 0.0, None)
-        lateral_limit = jnp.square(excess / .05) * currently_up
-        lateral_error = jnp.abs(kin.foot_p[..., 1] - FOOT_LATERAL_TARGET)
-        lateral_excess = jnp.clip(lateral_error - FOOT_LATERAL_TOL, 0.0, None)
-        lateral_path = jnp.sum(jnp.square(lateral_excess / FOOT_LATERAL_TOL) * swing, -1)
+        if core_terrain:
+            lateral_limit = jnp.zeros_like(moving_up)
+            lateral_path = jnp.zeros_like(moving_up)
+        else:
+            delta_y = kin.foot_p[:, 0, 1] - kin.foot_p[:, 1, 1]
+            excess = jnp.clip(jnp.abs(delta_y) - FOOT_LATERAL_MAX, 0.0, None)
+            lateral_limit = jnp.square(excess / .05) * currently_up
+            lateral_error = jnp.abs(kin.foot_p[..., 1] - FOOT_LATERAL_TARGET)
+            lateral_excess = jnp.clip(lateral_error - FOOT_LATERAL_TOL, 0.0, None)
+            lateral_path = jnp.sum(jnp.square(lateral_excess / FOOT_LATERAL_TOL) * swing, -1)
         foot_y = kin.foot_p[..., 1]
         inward = (jnp.clip(FOOT_INNER_MIN - foot_y[:, 0], 0.0, None)
                   + jnp.clip(foot_y[:, 1] + FOOT_INNER_MIN, 0.0, None))
@@ -543,12 +569,15 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     # Student v5 arm reference: speed-dependent cosine target in joint space.
     # It is disabled in stage 1 because v5 resumed from a stable walker whereas
     # this run starts from scratch; the formula is retained for stage 2.
-    vx = cmd[:, 0]
-    arm_moving = jnp.abs(vx) >= .05
-    arm_amp = jnp.sign(vx) * jnp.clip(ARM_AMP_BASE + ARM_AMP_GAIN * jnp.abs(vx), max=ARM_AMP_MAX) * arm_moving
-    arm_ref = jnp.asarray(POSTURE_Q, jnp.float32)[jnp.asarray([13, 17])] + (arm_amp * jnp.cos(2 * jnp.pi * phase[:, 0]))[:, None]
-    arm_err = q1[:, jnp.asarray([13, 17])] - arm_ref
-    arm_swing = jnp.exp(-jnp.mean(jnp.square(arm_err), -1) / ARM_SIGMA**2) * arm_moving * currently_up
+    if core_terrain:
+        arm_swing = jnp.zeros_like(moving_up)
+    else:
+        vx = cmd[:, 0]
+        arm_moving = jnp.abs(vx) >= .05
+        arm_amp = jnp.sign(vx) * jnp.clip(ARM_AMP_BASE + ARM_AMP_GAIN * jnp.abs(vx), max=ARM_AMP_MAX) * arm_moving
+        arm_ref = jnp.asarray(POSTURE_Q, jnp.float32)[jnp.asarray([13, 17])] + (arm_amp * jnp.cos(2 * jnp.pi * phase[:, 0]))[:, None]
+        arm_err = q1[:, jnp.asarray([13, 17])] - arm_ref
+        arm_swing = jnp.exp(-jnp.mean(jnp.square(arm_err), -1) / ARM_SIGMA**2) * arm_moving * currently_up
     return {
         "track_lin": alive * lin, "track_ang": alive * ang,
         "body_orientation": alive * jnp.sum(jnp.square(R1[:, :2, 2]), -1),

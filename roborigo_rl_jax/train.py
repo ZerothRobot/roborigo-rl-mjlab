@@ -403,11 +403,17 @@ class RoboRigoRL:
             d = jnp.where(up, self.termination(v1.reward_clearance), self.termination_down(t1, v1.kin.base_h, S1[1]))
             recovering = ~up1
             contact1 = sim.soft_contact(v1.reward_soles)
-            footstep1, _, _ = env.footstep_step(footstep, v1.kin.foot_h, contact1)
-            phase, _, _ = env.gait_state(t1, c_obs, recovering)
+            if sim.course is None:
+                footstep1, _, _ = env.footstep_step(footstep, v1.kin.foot_h, contact1)
+                phase, _, _ = env.gait_state(t1, c_obs, recovering)
+            else:
+                # Rough terrain leaves gait style to AMP. Its explicit training
+                # constraints are clearance, slip and adduction; full gait terms
+                # remain real-collector diagnostics, not imagined BPTT work.
+                footstep1, phase = footstep, None
             terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, contact1, zeros, sim.q_soft,
-                                     clearance_target=v1.swing_target, footstep=footstep, phase=phase,
-                                     terrain_adaptive=sim.course is not None)
+                                     clearance_target=v1.swing_target, footstep=footstep if sim.course is None else None,
+                                     phase=phase, terrain_adaptive=sim.course is not None)
             r = sum(env.weighted(terms, terrain_adaptive=sim.course is not None).values())
             if use_amp:  # the gates of the two styles at this step: the locomotion one while up, the get-up one while not yet up
                 frame1 = amp.frame(S1, sim.key_positions(S1[0], S1[1], S1[4]))
