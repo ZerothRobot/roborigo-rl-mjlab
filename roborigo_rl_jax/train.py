@@ -104,6 +104,7 @@ class Config:
     amp_ramp: int = 4000  # iterations over which it ramps up to full scale
     # critic (critic.py): bootstraps the imagined return at the horizon; 0: pure BPTT
     critic: int = 1
+    critic_gate: str = "all"  # all: bootstrap every rollout; recovery: only rollouts still down at the horizon
     critic_lr: float = 3e-4
     critic_epochs: int = 5
     critic_mb: int = 4
@@ -183,6 +184,7 @@ class RoboRigoRL:
                 self.getup_demos = GetupDemos(c.amp_getup_dir, self.sim, c.amp_frames)
             self.amp_envs = np.nonzero(~((np.arange(c.num_envs) * c.det_share) % 1.0 >= c.det_share))[0].astype(np.int32)
         self.use_critic = bool(c.critic)
+        assert c.critic_gate in ("all", "recovery"), c.critic_gate
         self.wm_policy = bool(c.wm_policy)
         self.ppo = c.ppo_frac > 0
         self.B_im = (int(round((1 - c.ppo_frac) * c.pi_batch)) if self.ppo else c.pi_batch) if self.wm_policy else 0
@@ -468,8 +470,9 @@ class RoboRigoRL:
             v0 = sim.view_state(S0, start["terrain_origin"], with_terrain=True)
             cin0 = self.critic_in(S0, v0.height, start["a_last"], start["c_obs"], xi, start["was_up"] > 0, start["t"], self.terrain_features(v0))
             v_end = critic.value(critic_st, cins[-1])
-            G = G + c.gamma**c.horizon * alive[-1] * v_end
-            aux["v_end"] = wmean(v_end)
+            bootstrap = v_end * (rec[-1] if c.critic_gate == "recovery" else 1.0)
+            G = G + c.gamma**c.horizon * alive[-1] * bootstrap
+            aux["v_end"] = wmean(bootstrap)
             aux["traj"] = jax.lax.stop_gradient((jnp.concatenate((cin0[None], cins), 0), r, d))
         if use_amp:
             aux["r_amp"] = wmean((alive_before * r_amp).sum(0)) / c.horizon
