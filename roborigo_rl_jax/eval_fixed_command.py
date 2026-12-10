@@ -15,6 +15,7 @@ import numpy as np
 from . import env, nets
 from .evaluate import load
 from .sim import Sim, unflatten
+from .rot import mv3, tr3
 
 
 def main():
@@ -65,7 +66,8 @@ def main():
             fs = jnp.tile(jnp.asarray(env.FS, jnp.float32)[None], (a.n, 1))
             fd = jnp.tile(jnp.asarray(env.FD, jnp.float32)[None], (a.n, 1))
             w = s.world._replace(body_ipos=tile(m.body_ipos), body_mass=tile(m.body_mass), body_inertia=tile(m.body_inertia),
-                                 geom_friction=tile(m.geom_friction), dof_armature=tile(m.dof_armature),
+                                 geom_friction=tile(m.geom_friction), geom_solref=tile(m.geom_solref), dof_armature=tile(m.dof_armature),
+                                 dof_damping=tile(m.dof_damping),
                                  actuator_gainprm=tile(m.actuator_gainprm).at[:, :, 0].set(kp),
                                  actuator_biasprm=tile(m.actuator_biasprm).at[:, :, 1].set(-kp).at[:, :, 2].set(-kd),
                                  actuator_forcerange=jnp.stack((-effort, effort), -1),
@@ -80,10 +82,11 @@ def main():
                       jnp.full((a.n,), 1e6), jnp.ones(3, jnp.float32))  # fmt: skip
         S = unflatten(qpos, qvel)
         c_obs = env.command(cmd, S[1])
-        _, _, phase_obs = env.gait_state(jnp.zeros((a.n,), jnp.int32), c_obs, jnp.zeros((a.n,), bool),
-                                         actor_phase=sim.course is None)
-        frame = env.obs_frame(S, jnp.zeros((a.n, env.J)), c_obs, phase_obs=phase_obs)
+        _, _, phase_obs = env.gait_state(jnp.zeros((a.n,), jnp.int32), c_obs, jnp.zeros((a.n,), bool))
+        gyro = mv3(tr3(S[1]), S[3])
+        frame = env.obs_frame(S, jnp.zeros((a.n, env.J)), c_obs, phase_obs=phase_obs, gyro=gyro)
         s = s._replace(data=data, cmd=cmd, c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)),
+                       raw_obs=jnp.tile(frame[:, None], (1, 2, 1)), delay=jnp.zeros((a.n, 4), jnp.int32), gyro=gyro,
                        a_last=jnp.zeros((a.n, env.J)), a_ode=jnp.zeros((a.n, env.J)),
                        t=jnp.zeros((a.n,), jnp.int32), was_up=jnp.ones((a.n,), bool),
                        down=jnp.zeros((a.n,), bool), push_at=jnp.full((a.n,), 10**9, jnp.int32))  # fmt: skip
@@ -96,7 +99,7 @@ def main():
             if a.nominal:
                 S2 = unflatten(s.data.qpos, s.data.qvel)
                 clean_cmd = env.command(s.cmd, S2[1])
-                _, _, clean_phase = env.gait_state(s.t, clean_cmd, ~s.was_up, actor_phase=sim.course is None)
+                _, _, clean_phase = env.gait_state(s.t, clean_cmd, ~s.was_up)
                 clean = env.obs_frame(S2, s.a_last, clean_cmd, phase_obs=clean_phase)
                 s = s._replace(obs=s.obs.at[:, -(env.OBS_DIM // env.HIST):].set(clean))
             jax.block_until_ready(s.data.qpos)

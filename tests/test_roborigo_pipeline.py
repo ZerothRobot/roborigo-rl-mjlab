@@ -51,28 +51,25 @@ def tree_norm(tree):
 def test_reset_banks_and_amp_windows(sim):
     world = sim.world(jax.random.PRNGKey(0))
     assert world.rand.shape == (16, 8) and world.act.effort.shape == (16, env.J)
-    assert world.obs_delay.shape == world.act_delay.shape == (16,)
-    assert bool(jnp.all((world.obs_delay >= 0) & (world.obs_delay <= env.OBS_DELAY_STEPS[1])))
-    assert bool(jnp.all((world.act_delay >= 0) & (world.act_delay <= env.ACT_DELAY_STEPS[1])))
-    # continuous, not a discrete choice among whole steps
-    assert bool(jnp.any((world.act_delay % 1.0) > 1e-3))
     assert world.body_mass.shape == (16, sim.m.nbody) and world.body_inertia.shape == (16, sim.m.nbody, 3)
+    assert world.geom_solref.shape == (16, sim.m.ngeom, 2)
     assert world.actuator_forcerange.shape == (16, env.J, 2)
     np.testing.assert_allclose(np.asarray(world.actuator_forcerange[..., 1]), np.asarray(world.act.effort), rtol=1e-6)
-    mass_ratio = np.asarray(world.body_mass[:, 1:]) / sim.m.body_mass[None, 1:]  # body 0 is the massless world body
-    lo, hi = env.MASS_SCALE
-    amp_max = float(np.max(sim.mass_amp[1:]))
-    assert np.all((mass_ratio >= lo * (1 - amp_max)) & (mass_ratio <= hi * (1 + amp_max)))
-    # the per-link term must actually vary across bodies inside one environment
-    assert np.all(np.std(mass_ratio, axis=1) > 1e-4)
+    mass_ratio = np.asarray(world.body_mass[:, sim.torso]) / sim.m.body_mass[sim.torso]
+    assert np.all((mass_ratio >= env.TORSO_MASS_SCALE[0]) & (mass_ratio <= env.TORSO_MASS_SCALE[1]))
+    other = np.ones(sim.m.nbody, bool)
+    other[sim.torso] = False
+    other[0] = False
+    other_mass_error = np.max(np.abs(np.asarray(world.body_mass[:, other]) - np.asarray(sim.m.body_mass[other])[None]))
+    assert other_mass_error < 1e-5, other_mass_error
     qpos, qvel, was_up = sim._fresh(jax.random.PRNGKey(1), world)
     assert qpos.shape == (16, 7 + env.J) and qvel.shape == (16, 6 + env.J)
     assert bool(jnp.isfinite(qpos).all() and jnp.isfinite(qvel).all())
     sim.dx = mjx.make_data(sim.m)  # the lightweight fixture otherwise leaves data creation to the physics constructor
     state = sim.init(jax.random.PRNGKey(2))
-    assert state.obs.shape == (16, env.OBS_DIM) and state.raw_frame.shape == (16, env.FRAME_DIM)
-    assert state.raw_frame_prev.shape == state.raw_frame.shape and state.a_last_prev.shape == state.a_last.shape
-    assert state.raw_frame is not state.raw_frame_prev  # compile_programs donates these as distinct input buffers
+    assert state.obs.shape == (16, env.OBS_DIM) and state.raw_obs.shape == (16, 2, env.FRAME_DIM)
+    assert state.delay.shape == (16, 4) and state.gyro.shape == (16, 3)
+    assert not hasattr(state, "a_last_prev") and not hasattr(state.world, "act_delay")
     assert sim.context(state).shape == (16, env.DYNAMICS_CONTEXT_DIM)
     S = (qpos[:, :3], quat_to_mat(qpos[:, 3:7]), qvel[:, :3],
          jax.vmap(lambda R, w: R @ w)(quat_to_mat(qpos[:, 3:7]), qvel[:, 3:6]), qpos[:, 7:], qvel[:, 6:])

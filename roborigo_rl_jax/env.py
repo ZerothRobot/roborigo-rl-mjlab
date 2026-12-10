@@ -63,29 +63,9 @@ X1, X2 = PEAK_SPEED, NO_LOAD_SPEED
 Y1, Y2 = EFFORT.copy(), EFFORT.copy()
 VA = 0.01  # rad/s at which the static friction is fully active
 
-# Nominal-model randomization, sampled once per environment. These extend AMP_mjlab's friction/CoM/encoder/push terms.
-MASS_SCALE = (0.90, 1.10)
-INERTIA_SCALE = (0.90, 1.10)
-ARMATURE_SCALE = (0.80, 1.20)  # rotor inertia varies with the motor batch; +-20% around the measured value
-MOTOR_SCALE = (0.95, 1.05)
-STATIC_FRICTION_SCALE = (0.90, 1.10)
-DYNAMIC_FRICTION_SCALE = (0.90, 1.10)
-KP_SCALE = (0.95, 1.05)
-KD_SCALE = (0.95, 1.05)
-# Per-link terms on top of the robot-wide scales: real parts differ one body at a time (printing density, assembly, wiring),
-# which a single robot-wide factor cannot express. Sampling is elementwise, once per environment.
-MASS_SCALE_LINK = 0.05
-MASS_SCALE_LINK_BODY = {}  # uniform MASS_SCALE_LINK; no per-body special cases
-INERTIA_SCALE_LINK = 0.10
-INERTIA_SCALE_LINK_BODY = {}  # uniform INERTIA_SCALE_LINK; no per-body special cases
-COM_SCALE_LINK = 0.006  # m, isotropic per link; the torso keeps TORSO_COM
-COM_SCALE_LINK_BODY = {}  # uniform COM_SCALE_LINK; no per-body special cases
-KP_SCALE_LINK = 0.10  # +- per joint, on top of KP_SCALE
-EFFORT_SCALE_LINK = 0.15  # +- per joint, on top of MOTOR_SCALE
-DAMPING_SCALE_LINK = 0.20  # +- per joint on the joint damping (viscous, matters at low speed and reversals)
-IMU_TILT = 0.1047  # rad (6 deg) constant mounting tilt of the IMU frame, sampled once per environment
-GYRO_BIAS = 0.10  # rad/s constant gyro bias per axis, sampled once per environment
-DYNAMICS_CONTEXT_DIM = 14  # foot mu, torso CoM xyz, eight scales, and two normalized delay-step values
+# v5arm-compatible domain randomization. Only torso mass/inertia is scaled; all actuator and shaft parameters stay nominal.
+TORSO_MASS_SCALE = (0.60, 1.30)
+DYNAMICS_CONTEXT_DIM = 12  # foot mu, torso CoM xyz, torso mass (twice), then six constant unit scales
 
 _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.30, "left_ankle_pitch": -0.20,
             "left_ankle_roll": 0.025, "right_thigh_pitch": 0.10, "right_thigh_roll": 0.02, "right_knee": -0.30,
@@ -263,16 +243,18 @@ def tick(c: Cmd, key) -> Cmd:
 HIST = 4
 FRAME_DIM = 3 + 3 + 3 + 2 + 3 * J  # gyro, gravity, command, phase sin/cos, q-q0, qd, last action
 OBS_DIM = HIST * FRAME_DIM  # 296 for the Gen3-aligned contract
-_NOISE = np.concatenate([np.full(3, 0.2), np.full(3, 0.05), np.zeros(5), np.full(J, 0.01), np.full(J, 0.5), np.zeros(J)]).astype(np.float32)
+_NOISE = np.concatenate([np.full(3, 0.2), np.full(3, 0.05), np.zeros(5), np.full(J, 0.01), np.full(J, 1.5), np.zeros(J)]).astype(np.float32)
+DELAY_SLICES = (slice(0, 3), slice(3, 6), slice(11, 11 + J), slice(11 + J, 11 + 2 * J))
+DELAY_UPDATE_PERIOD = 50
+DELAY_HOLD_PROB = 0.8
+GYRO_LPF_ALPHA = 0.5
 
 
-def gait_state(t, cmd, recovering, actor_phase=True):
-    """Scheduled gait phase and its actor observation, shared by sim and imagination.
+def gait_state(t, cmd, recovering):
+    """Full Gen3 scheduled phase and actor observation on both flat and rough terrain.
 
-    The clock never slows at low speed: low-speed locomotion uses shorter steps,
-    not longer single support. Standing and not-yet-recovered episodes hide phase.
-    Terrain keeps the phase for gait rewards but masks its actor observation: the
-    clock prior otherwise suppresses terrain-driven step placement and progress.
+    The clock never slows at low speed. Standing and not-yet-recovered episodes
+    hide phase, but terrain never masks these channels or weakens their reward.
     """
     moving = jnp.linalg.norm(cmd[:, :2], axis=-1) + jnp.abs(cmd[:, 2]) > .1
     active = moving & ~recovering
@@ -282,25 +264,53 @@ def gait_state(t, cmd, recovering, actor_phase=True):
     obs = jnp.stack((jnp.sin(angle), jnp.cos(angle)), -1)
     # The source observation uses the norm of the full three-dimensional command;
     # its reward gates use ||xy|| + |yaw|. They differ only around the 0.1 threshold.
-    obs_active = (jnp.linalg.norm(cmd, axis=-1) >= .1) & ~recovering & actor_phase
+    obs_active = (jnp.linalg.norm(cmd, axis=-1) >= .1) & ~recovering
     return phase, active, jnp.where(obs_active[:, None], obs, 0.0)
 
 
-def obs_frame(S, a_last, cmd, key=None, imu=None, phase_obs=None):
-    """One 74-D actor frame. phase_obs is the global [sin(phase), cos(phase)]."""
+def obs_frame(S, a_last, cmd, key=None, phase_obs=None, gyro=None, q_bias=None):
+    """One 74-D actor frame with v5arm filtering, encoder bias and active Gen3 phase channels."""
     _, R, _, w, q, qd = S
-    gyro, g = mv3(tr3(R), w), -R[..., 2, :]
-    if imu is not None:
-        tilt, gbias = imu
-        g = g + tilt
-        g = g / jnp.maximum(jnp.linalg.norm(g, axis=-1, keepdims=True), 1e-9)
-        gyro = gyro + gbias
+    gyro = mv3(tr3(R), w) if gyro is None else gyro
+    q = q if q_bias is None else q + q_bias
     if phase_obs is None:
         phase_obs = jnp.zeros((q.shape[0], 2), jnp.float32)
-    x = jnp.concatenate((gyro, g, cmd, phase_obs, q - DEFAULT_Q, qd, a_last), -1)
+    x = jnp.concatenate((gyro, -R[..., 2, :], cmd, phase_obs, q - DEFAULT_Q, qd, a_last), -1)
     if key is not None:
         x = x + _NOISE * jax.random.uniform(key, x.shape, minval=-1.0, maxval=1.0)
     return x
+
+
+def sample_delay(key, n):
+    """Independent 0/1/2-step Actor delays for gyro, gravity, joint position and joint velocity."""
+    return jax.random.randint(key, (n, len(DELAY_SLICES)), 0, 3).astype(jnp.int32)
+
+
+def update_delay(key, delay, t, active=True):
+    """v5arm schedule: every 50 control steps, 80% chance to retain each environment/group's delay."""
+    k_hold, k_new = jax.random.split(key)
+    active = jnp.broadcast_to(jnp.asarray(active, bool), (delay.shape[0],))
+    update = active[:, None] & ((t % DELAY_UPDATE_PERIOD) == 0)[:, None]
+    update &= jax.random.uniform(k_hold, delay.shape) >= DELAY_HOLD_PROB
+    new = jax.random.randint(k_new, delay.shape, 0, 3).astype(jnp.int32)
+    return jnp.where(update, new, delay)
+
+
+def delay_frame(raw, raw_hist, delay):
+    """Delay sensor groups independently; command, Gen3 phase and last action stay current."""
+    groups = []
+    for i, sl in enumerate(DELAY_SLICES):
+        d = delay[..., i]
+        groups.append(jnp.where((d == 0)[..., None], raw[..., sl],
+                                jnp.where((d == 1)[..., None], raw_hist[..., 0, sl], raw_hist[..., 1, sl])))
+    return jnp.concatenate((groups[0], groups[1], raw[..., 6:11], groups[2], groups[3], raw[..., 11 + 2 * J:]), -1)
+
+
+def push_raw(raw_hist, raw, fresh=None):
+    rolled = jnp.concatenate((raw[..., None, :], raw_hist[..., :1, :]), -2)
+    if fresh is None:
+        return rolled
+    return jnp.where(fresh[:, None, None], jnp.tile(raw[..., None, :], (1, 2, 1)), rolled)
 
 
 def push_frame(hist, frame, fresh=None):
@@ -357,8 +367,8 @@ def soft_up(height, R):
 
 
 # ------------------------------------------------------------------ pushes and shoves
-PUSH_INTERVAL = (1.0, 3.0)  # AMP_mjlab: seconds between pushes, independently per environment
-PUSH_ROOT = (1.0, 0.5, 0.4, 0.52, 0.52, 0.78)  # overwrite free-joint vx/vy/vz and wx/wy/wz with U[-limit, limit]
+PUSH_INTERVAL = (5.0, 6.0)  # v5arm: one horizontal/yaw push every 5--6 s
+PUSH_ROOT = (1.0, 1.0, 0.0, 0.0, 0.0, 1.0)  # no vertical, roll or pitch impulse
 SHOVE_ROOT = (1.0, 1.0, 0.0, 1.0, 1.0, 1.5)  # a shove adds U[-1, 1] times these to the root velocity
 SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 
@@ -379,24 +389,8 @@ WEIGHTS = {
     # stable in old logs/checkpoints.  They do not change the actor observation.
     "feet_adduction": -2.0, "thigh_adduction": -.5,
 }
-# Rough terrain keeps the Gen3 objective but must not force flat-ground foot
-# geometry.  Clearance uses the course's per-foot obstacle target and its
-# original shortfall weight; the scheduled-contact terms remain as weaker
-# priors rather than preventing early/late or terrain-aligned landings.
-ROUGH_WEIGHTS = {
-    # From-scratch terrain learning needs displacement before it can refine the
-    # flat-ground gait.  Keep action smoothing at the original terrain weight;
-    # orientation already limits excessive tilt without also forbidding the
-    # roll/pitch rates required to negotiate edges and slopes.
-    "action_rate": -.01,
-    "body_ang_vel": 0.0,
-    "body_pitch_roll_ang_vel": 0.0,
-    "foot_gait": .25,
-    "foot_clearance": -.25,
-    "feet_air_time": .20,
-    "phase_joint_reference": -.06,
-    "swing_foot_orientation": 0.0,
-}
+# Full Gen3 weights are used on rough terrain as well. Only the clearance target
+# adapts to obstacle geometry; no reward group is weakened or disabled by terrain.
 WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)
 TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = .35
@@ -482,8 +476,12 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     swing_target = jnp.asarray(clearance_target, jnp.float32)
     if swing_target.ndim == kin.foot_h.ndim - 1:
         swing_target = swing_target[..., None]
-    rough_clearance = jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
-                              * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up
+    # Terrain keeps Gen3's half-sine timing and normalized error. The fixed
+    # per-foot base avoids division by zero at phase boundaries; only shortfall
+    # is penalized, so extra clearance over an obstacle remains free.
+    base_target = jnp.maximum(swing_target, FOOT_CLEARANCE)
+    rough_des = jnp.min(kin.foot_h, axis=-1, keepdims=True) + base_target * jnp.sin(jnp.pi * swing_progress)
+    rough_clearance = jnp.sum(jnp.square(jnp.clip((rough_des - kin.foot_h) / base_target, min=0.0)) * swing, -1)
     clearance = rough_clearance if terrain_adaptive else flat_clearance
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * (contact > .5), -1) * moving_up
     if footstep is None:
@@ -567,21 +565,16 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
 
 
 def weighted(terms, terrain_adaptive=False):
-    weights = ROUGH_WEIGHTS if terrain_adaptive else {}
-    return {k: DT * weights.get(k, WEIGHTS[k]) * terms[k] for k in TERMS}
+    return {k: DT * WEIGHTS[k] * terms[k] for k in TERMS}
 
 
 # ------------------------------------------------------------------ domain randomization (at start-up, once per env)
-FOOT_FRICTION = (0.3, 1.2)  # getup-fresh initial range; one sample per environment, shared by both feet
+FOOT_FRICTION = (0.3, 1.6)  # v5arm startup range, one value shared by the foot geoms of an env
+FOOT_SOLREF_T = (0.02, 0.05)  # foot contact time constant, sampled once per environment
 N_FOOT_GEOMS = 2  # one native ankle-roll collision mesh per foot
-ENCODER_BIAS = 0.015  # +- rad per joint (kept for the single-layer default)
-ENCODER_BIAS_SIDE = 0.02  # +- rad, shared by the joints of one limb (a whole arm or leg re-zeroed together)
-ENCODER_BIAS_JOINT = 0.01  # +- rad, independent per joint on top of the limb term (total +-0.03)
-OBS_DELAY_MS = (0.0, 20.0)  # continuous delay in ms, not a discrete choice among 0/20/40
-ACT_DELAY_MS = (0.0, 40.0)  # continuous delay in ms; the worst total is 60 ms
-OBS_DELAY_STEPS = (0, 1)  # the delay buffers span one step; the sampled delay is fractional
-ACT_DELAY_STEPS = (0, 2)  # action buffers span two steps, so 40 ms is the longest total
-SOFT_LIMIT_RANGE = (0.85, 0.95)  # share of each joint range usable in an episode, sampled per environment
-TORSO_COM = (0.025, 0.025, 0.03)  # +- m added to torso_link's CoM
+ENCODER_BIAS = 0.015  # +- rad per joint
+ANKLE_SAG_DEG = (-10.0, 2.0)  # mirrored left +s / right -s, resampled on episode reset
+TORSO_COM_X = (-0.025, 0.02)  # v5arm torso fore/aft offset; no torso Y/Z randomization
+BASE_COM = 0.01  # +- m independently on base_link X/Y/Z
 FOOT_CONTACT_H, FOOT_CONTACT_SOFT = 0.001, 0.001  # imagination: a foot whose lowest sole point is within 1 mm of the floor touches it
 SELF_FORCE = 10.0  # N: a self-contact above this counts
