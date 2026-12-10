@@ -26,7 +26,7 @@ from mujoco import mjx
 from . import amp, env, resets
 from .kin import Kinematics
 from .rot import axis_angle_to_mat, mm3, mv3, quat_to_mat, tr3
-from .terrain import BASE_GRID, FOOT_CENTER, FOOT_GRID, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
+from .terrain import BASE_GRID, FOOT_CENTER, FOOT_GRID, MAX_TERRAIN_LEVEL, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
 
 XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
@@ -421,7 +421,7 @@ class Sim:
         """Set course rows for evaluation/initialization; episodes then advance independently."""
         if self.course is None:
             return s
-        levels = jnp.broadcast_to(jnp.clip(jnp.asarray(level, jnp.int32), 0, 10), (self.N,))
+        levels = jnp.broadcast_to(jnp.clip(jnp.asarray(level, jnp.int32), 0, MAX_TERRAIN_LEVEL), (self.N,))
         types = jnp.arange(self.N, dtype=jnp.int32) % len(TERRAIN_TYPES)
         origins = jnp.asarray(self.course.origins)[levels, types]
         return s._replace(terrain_origin=origins, terrain_level=levels, terrain_type=types)
@@ -619,7 +619,7 @@ class Sim:
             commanded = jnp.where(s.cmd.is_standing[:, None], 0.0, s.cmd.vel[:, :2])
             required = jnp.linalg.norm(commanded, axis=-1) * env.EPISODE_S * .5
             move_down = done & ~move_up & (distance < required)
-            level_after = jnp.clip(s.terrain_level + move_up.astype(jnp.int32) - move_down.astype(jnp.int32), 0, 10)
+            level_after = jnp.clip(s.terrain_level + move_up.astype(jnp.int32) - move_down.astype(jnp.int32), 0, MAX_TERRAIN_LEVEL)
         promoted = done & (level_after > s.terrain_level)
         demoted = done & (level_after < s.terrain_level)
         episode_seconds = jnp.where(edge_success, jnp.maximum(t, 1) * env.DT, env.EPISODE_S)

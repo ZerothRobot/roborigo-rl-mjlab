@@ -14,6 +14,7 @@ TERRAIN_TYPES = (
     "stairs", "stairs_inv", "boxes", "rough", "slope", "slope_inv", "flat",
 )
 PEAK = dict(step_height=.10, box_height=.08, rough_height=.03, slope=.20)
+MAX_TERRAIN_LEVEL = 5  # train only through half of the original ten-row difficulty range
 # Privileged world-model/critic geometry: mjlab's 0.1 m base scan plus TGI's 5 x 3 scan around each sole.
 BASE_SCAN_X = (-.8, .8, 17)
 BASE_SCAN_Y = (-.5, .5, 11)
@@ -157,9 +158,9 @@ class TerrainCourse:
 
     def origins_for(self, level, num_envs):
         cols = np.arange(num_envs) % len(TERRAIN_TYPES)
-        return self.origins[int(np.clip(level, 0, 10)), cols].copy()
+        return self.origins[int(np.clip(level, 0, MAX_TERRAIN_LEVEL)), cols].copy()
 
     def describe(self):
-        return {"levels": 10, "level_1_factor": .1, "level_10": dict(PEAK),
+        return {"levels": MAX_TERRAIN_LEVEL, "geometry_levels": 10, "level_1_factor": .1, "level_10": dict(PEAK),
                 "types": TERRAIN_TYPES, "mixed": False, "hfields": self.hfield_count,
                 "geoms": len(self.geoms), "reference": "mjlab 1.6.1 + fpm TRAINING_TERRAINS_CFG"}

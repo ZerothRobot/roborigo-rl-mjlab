@@ -90,6 +90,8 @@ def test_real_terrain_init_and_step_keep_gen3_rollout_state():
     state = physics.init(jax.random.PRNGKey(3))
     assert state.obs.shape == (4, 296) and state.raw_obs.shape == (4, 2, 74)
     assert state.footstep.air.shape == (4, 2)
+    limited = physics.set_terrain(state, 10)
+    assert int(limited.terrain_level.max()) == 5
     assert physics.context(state).shape == (4, 12)
     for _ in range(2):
         state, transition = physics.step(state, jnp.zeros((4, env.J)))

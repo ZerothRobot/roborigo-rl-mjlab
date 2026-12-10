@@ -2,7 +2,7 @@ import mujoco
 import numpy as np
 
 from roborigo_rl_jax import env
-from roborigo_rl_jax.terrain import BASE_GRID, PEAK, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
+from roborigo_rl_jax.terrain import BASE_GRID, MAX_TERRAIN_LEVEL, PEAK, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
 
 
 def test_static_course_contract():
@@ -16,6 +16,8 @@ def test_static_course_contract():
     assert c.hfield_count == 30  # rough and up/down slope only; prismatic terrain uses boxes
     assert len(c.geoms) < 2500
     assert c.describe()["level_10"] == PEAK
+    assert c.describe()["levels"] == MAX_TERRAIN_LEVEL == 5
+    np.testing.assert_allclose(c.origins_for(10, 14), c.origins_for(5, 14))
     assert not c.describe()["mixed"]
 
 

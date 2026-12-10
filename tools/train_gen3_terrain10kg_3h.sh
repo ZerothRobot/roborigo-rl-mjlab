@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RUN_DIR="runs/gen3-terrain10kg-3h-seed0"
+RUN_DIR="runs/gen3-terrain10kg-l5-3h-seed0"
 if [[ -e "$RUN_DIR/config.json" ]]; then
   echo "Refusing to mix a new run into an existing $RUN_DIR" >&2
   exit 2

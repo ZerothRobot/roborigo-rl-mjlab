@@ -79,7 +79,7 @@ class Config:
     push: int = 1  # periodic X/Y linear and yaw velocity impulses; other root velocity channels are preserved
     random_start: int = 1  # initial episode counters uniform in [0, 1000), so that episodes end at different times
     term_tau: float = 0.02  # width (m) of the sigmoid that gives imagined contact terminations their gradient
-    terrain: int = 0  # 1: static 10-level single-terrain course; learned modules and command envelope stay unchanged
+    terrain: int = 0  # 1: static single-terrain course capped at L5; learned modules and command envelope stay unchanged
     task: str = ""  # flat | rough: selects the preset in tasks.py; empty keeps the explicit flags
     # motion priors (amp.py, getup_amp.py)
     amp_w: float = 0.5  # additive get-up style weight; locomotion AMP is disabled below
