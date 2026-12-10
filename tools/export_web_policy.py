@@ -70,6 +70,8 @@ def main():
     p.add_argument("--name", default="latest")
     p.add_argument("--which", choices=("avg", "live"), default="avg")
     p.add_argument("--golden", type=int, default=8)
+    p.add_argument("--drop-zero-phase", action="store_true",
+                   help="Drop the four frames' zeroed phase sin/cos channels (296-D terrain actor -> 288-D web actor)")
     args = p.parse_args()
 
     checkpoint = args.checkpoint.resolve()
@@ -89,7 +91,17 @@ def main():
         raise ValueError(f"expected {env.OBS_DIM}-D observations, got {norm['mean'].shape}")
     dmax = float(z["ode/dmax"]) if "ode/dmax" in z.files else 0.0
     amax = float(z["ode/amax"]) if "ode/amax" in z.files else 0.0
-
+    export_dim, export_frame_dim = env.OBS_DIM, env.FRAME_DIM
+    source_contract = None
+    if args.drop_zero_phase:
+        if env.OBS_DIM != 296 or env.FRAME_DIM != 74 or env.HIST != 4:
+            raise ValueError(f"zero-phase compaction expects 4x74=296 observations, got {env.HIST}x{env.FRAME_DIM}={env.OBS_DIM}")
+        keep = np.asarray([i for i in range(env.OBS_DIM) if i % env.FRAME_DIM not in (9, 10)], dtype=np.int32)
+        layers[0]["w"] = np.ascontiguousarray(layers[0]["w"][keep, :])
+        norm = {key: np.ascontiguousarray(value[keep]) for key, value in norm.items()}
+        export_dim, export_frame_dim = 288, 72
+        source_contract = {"inputDim": 296, "frameDim": 74, "history": 4,
+                           "droppedPerFrame": [9, 10], "reason": "terrain actor phase inputs are always zero"}
     args.out.mkdir(parents=True, exist_ok=True)
     tensors = {}
     chunks = []
@@ -113,7 +125,7 @@ def main():
     (args.out / bin_name).write_bytes(b"".join(chunks))
 
     rng = np.random.default_rng(8550)
-    raw_obs = rng.normal(0.0, 1.0, size=(args.golden, env.OBS_DIM)).astype(np.float32)
+    raw_obs = rng.normal(0.0, 1.0, size=(args.golden, export_dim)).astype(np.float32)
     previous = rng.uniform(-1.0, 1.0, size=(args.golden, env.J)).astype(np.float32)
     js_raw, js_integrated, jax_raw, jax_integrated = [], [], [], []
     jax_layers = [{k: jnp.asarray(v) for k, v in layer.items()} for layer in layers]
@@ -140,10 +152,11 @@ def main():
         "weights": bin_name,
         "byteLength": offset,
         "policy": args.which,
-        "inputDim": env.OBS_DIM,
+        "inputDim": export_dim,
         "outputDim": env.J,
-        "frameDim": env.FRAME_DIM,
+        "frameDim": export_frame_dim,
         "history": env.HIST,
+        **({"sourceContract": source_contract} if source_contract else {}),
         "gait": {"period": env.GAIT_PERIOD, "offsets": env.GAIT_OFFSETS.tolist(), "stanceRatio": env.GAIT_STANCE},
         "controlHz": int(round(1.0 / env.DT)),
         "obsClip": 10.0,
