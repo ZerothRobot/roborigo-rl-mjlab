@@ -63,16 +63,9 @@ X1, X2 = PEAK_SPEED, NO_LOAD_SPEED
 Y1, Y2 = EFFORT.copy(), EFFORT.copy()
 VA = 0.01  # rad/s at which the static friction is fully active
 
-# Nominal-model randomization, sampled once per environment. These extend AMP_mjlab's friction/CoM/encoder/push terms.
-MASS_SCALE = (0.90, 1.10)
-INERTIA_SCALE = (0.90, 1.10)
-ARMATURE_SCALE = (0.95, 1.05)  # common robot-wide calibration error
-MOTOR_SCALE = (0.95, 1.05)
-STATIC_FRICTION_SCALE = (0.90, 1.10)
-DYNAMIC_FRICTION_SCALE = (0.90, 1.10)
-KP_SCALE = (0.95, 1.05)
-KD_SCALE = (0.95, 1.05)
-DYNAMICS_CONTEXT_DIM = 12  # foot mu, torso CoM xyz, and the eight scales above
+# v5arm-compatible domain randomization. Only torso mass/inertia is scaled; all actuator and shaft parameters stay nominal.
+TORSO_MASS_SCALE = (0.60, 1.30)
+DYNAMICS_CONTEXT_DIM = 12  # foot mu, torso CoM xyz, torso mass (twice), then six constant unit scales
 
 _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.30, "left_ankle_pitch": -0.20,
             "left_ankle_roll": 0.025, "right_thigh_pitch": 0.10, "right_thigh_roll": 0.02, "right_knee": -0.30,
@@ -80,7 +73,7 @@ _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.
             "left_elbow_pitch": 0.60, "right_arm_pitch": 0.15, "right_arm_roll": -0.05,
             "right_elbow_pitch": -0.60}
 DEFAULT_Q = np.asarray([_DEFAULT.get(n, 0.0) for n in DOF], np.float32)
-DEFAULT_HEIGHT = 0.3617  # base_link height of the authoritative standing keyframe
+DEFAULT_HEIGHT = 0.38018480287871786  # sole-aligned base height of the authoritative 10 kg URDF at DEFAULT_Q
 SOFT_LIMIT = 0.9  # soft joint limits: this share of each joint's range, around its middle
 # Standing uses the measured keyframe tolerance; locomotion uses a looser mjlab-style variable-posture tolerance.
 POSTURE_STD = np.asarray([0.25 if _group(n) == "leg" else 0.45 for n in DOF], np.float32)
@@ -221,17 +214,55 @@ def tick(c: Cmd, key) -> Cmd:
 HIST = 4
 FRAME_DIM = 3 + 3 + 3 + 3 * J  # base angular velocity, projected gravity, command, q - q0, qd, last action
 OBS_DIM = HIST * FRAME_DIM  # 288 for RoboRigo
-_NOISE = np.concatenate([np.full(3, 0.2), np.full(3, 0.05), np.zeros(3), np.full(J, 0.01), np.full(J, 0.5), np.zeros(J)]).astype(np.float32)
+_NOISE = np.concatenate([np.full(3, 0.2), np.full(3, 0.05), np.zeros(3), np.full(J, 0.01), np.full(J, 1.5), np.zeros(J)]).astype(np.float32)
+DELAY_SLICES = (slice(0, 3), slice(3, 6), slice(9, 9 + J), slice(9 + J, 9 + 2 * J))
+DELAY_UPDATE_PERIOD = 50
+DELAY_HOLD_PROB = 0.8
+GYRO_LPF_ALPHA = 0.5
 
 
-def obs_frame(S, a_last, cmd, key=None):
-    """One frame of the actor observation, unscaled: base_link angular velocity (base frame), gravity in the base frame, the command,
-    q - q0, qd and the last raw action. key: add uniform noise (+-0.2, +-0.05, 0, +-0.01, +-0.5, 0)."""
+def obs_frame(S, a_last, cmd, key=None, gyro=None, q_bias=None):
+    """One 72-D actor frame. Gyro filtering precedes noise; encoder bias follows the v5arm read=true+bias convention."""
     _, R, _, w, q, qd = S
-    x = jnp.concatenate((mv3(tr3(R), w), -R[..., 2, :], cmd, q - DEFAULT_Q, qd, a_last), -1)
+    gyro = mv3(tr3(R), w) if gyro is None else gyro
+    q = q if q_bias is None else q + q_bias
+    x = jnp.concatenate((gyro, -R[..., 2, :], cmd, q - DEFAULT_Q, qd, a_last), -1)
     if key is not None:
         x = x + _NOISE * jax.random.uniform(key, x.shape, minval=-1.0, maxval=1.0)
     return x
+
+
+def sample_delay(key, n):
+    """Independent 0/1/2-step Actor delays for gyro, gravity, joint position and joint velocity."""
+    return jax.random.randint(key, (n, len(DELAY_SLICES)), 0, 3).astype(jnp.int32)
+
+
+def update_delay(key, delay, t, active=True):
+    """v5arm schedule: every 50 control steps, 80% chance to retain each environment/group's delay."""
+    k_hold, k_new = jax.random.split(key)
+    active = jnp.broadcast_to(jnp.asarray(active, bool), (delay.shape[0],))
+    update = active[:, None] & ((t % DELAY_UPDATE_PERIOD) == 0)[:, None]
+    update &= jax.random.uniform(k_hold, delay.shape) >= DELAY_HOLD_PROB
+    new = jax.random.randint(k_new, delay.shape, 0, 3).astype(jnp.int32)
+    return jnp.where(update, new, delay)
+
+
+def delay_frame(raw, raw_hist, delay):
+    """Apply group delays to a raw frame. raw_hist holds the previous and second-previous raw frames."""
+    groups = []
+    for i, sl in enumerate(DELAY_SLICES):
+        d = delay[..., i]
+        groups.append(jnp.where((d == 0)[..., None], raw[..., sl],
+                                jnp.where((d == 1)[..., None], raw_hist[..., 0, sl], raw_hist[..., 1, sl])))
+    command_and_actions = (raw[..., 6:9], raw[..., 9 + 2 * J:])
+    return jnp.concatenate((groups[0], groups[1], command_and_actions[0], groups[2], groups[3], command_and_actions[1]), -1)
+
+
+def push_raw(raw_hist, raw, fresh=None):
+    rolled = jnp.concatenate((raw[..., None, :], raw_hist[..., :1, :]), -2)
+    if fresh is None:
+        return rolled
+    return jnp.where(fresh[:, None, None], jnp.tile(raw[..., None, :], (1, 2, 1)), rolled)
 
 
 def push_frame(hist, frame, fresh=None):
@@ -266,9 +297,9 @@ def soft_up(height, R):
 
 
 # ------------------------------------------------------------------ pushes and shoves
-PUSH_INTERVAL = (1.0, 3.0)  # AMP_mjlab: seconds between pushes, independently per environment
-PUSH_ROOT = (1.0, 0.5, 0.4, 0.52, 0.52, 0.78)  # overwrite free-joint vx/vy/vz and wx/wy/wz with U[-limit, limit]
-SHOVE_ROOT = (1.0, 1.0, 0.0, 1.0, 1.0, 1.5)  # a shove adds U[-1, 1] times these to the root velocity
+PUSH_INTERVAL = (5.0, 6.0)  # v5arm: one horizontal/yaw push every 5--6 s
+PUSH_ROOT = (1.0, 1.0, 0.0, 0.0, 0.0, 1.0)  # no vertical, roll or pitch impulse
+SHOVE_ROOT = (1.0, 1.0, 0.0, 1.0, 1.0, 1.5)  # retain 0319's one-time velocity shove on a share of upright RSI resets
 SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 
 
@@ -284,7 +315,9 @@ WEIGHTS = {
     "joint_speed": -0.05,  # squared excess beyond rated output speed (12 rad/s for ankles)
     "joint_limits": -10.0,
     "action_rate": -0.01,
-    "foot_clearance": -0.25,  # velocity-weighted shortfall below the per-foot terrain-aware swing target
+    "foot_clearance": -0.25,  # B0: velocity-weighted shortfall below the per-foot terrain-aware swing target
+    "phase_foot_clearance": -2.5,  # B1: phase trajectory shortfall; zero in B0 and no horizontal-speed gate
+    "phase_joint_reference": -0.6,  # B1: hip/knee/ankle swing reference; zero in B0
     "foot_flight": -0.10,  # both feet airborne during commanded locomotion, only while up
     "foot_slip": -1.0,
     "self_collision": -0.1,
@@ -294,7 +327,22 @@ TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = 0.25  # std (m/s) of the linear tracking kernel
 TRACK_ANG_STD = 0.5  # std (rad/s) of the yaw-rate part of the angular tracking kernel
 FOOT_CLEARANCE = 0.04  # m, original base swing target; the course adds its difficulty-scaled obstacle height
+PHASE_PERIOD = 0.6
+PHASE_STANCE_RATIO = 0.56
+PHASE_FOOT_HEIGHT = 0.075
+PHASE_OFFSETS = np.asarray([0.0, 0.5], np.float32)
+_PHASE_JOINT_NAMES = ("left_thigh_pitch", "left_knee", "left_ankle_pitch", "right_thigh_pitch", "right_knee", "right_ankle_pitch")
+PHASE_JOINT_IDX = np.asarray([DOF.index(n) for n in _PHASE_JOINT_NAMES], np.int32)
+PHASE_JOINT_OFFSET = np.asarray([-0.12, 0.40, -0.28, 0.12, -0.40, 0.28], np.float32)
+PHASE_JOINT_STD = np.asarray([0.10, 0.09, 0.10, 0.10, 0.09, 0.10], np.float32)
 RISE_HEIGHT = 0.75 * DEFAULT_HEIGHT / 0.78  # the same standing-height fraction as RoboRigo RL JAX, about 0.347 m
+
+
+def phase_swing(t):
+    """Per-foot swing phase and half-sine wave; the Actor does not observe this reward-side clock."""
+    phase = (t[..., None] * DT / PHASE_PERIOD + PHASE_OFFSETS) % 1.0
+    tau = (phase - PHASE_STANCE_RATIO) / (1.0 - PHASE_STANCE_RATIO)
+    return tau > 0, jnp.sin(jnp.pi * jnp.clip(tau, 0.0, 1.0))
 
 
 class Kin(NamedTuple):
@@ -309,7 +357,7 @@ class Kin(NamedTuple):
 
 
 def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, contact, collisions, q_soft,
-                 clearance_target=FOOT_CLEARANCE):
+                 clearance_target=FOOT_CLEARANCE, t=None, phase_mode=False, gait_ref=True):
     """Unweighted terms of one step, read on the state S1 after it. cmd: the command the policy saw; recovering (N,): the robot has not
     been up in this episode; terminated (N,) in [0, 1]; contact (N, 2) foot-ground contact in [0, 1]; collisions (N,) the number of
     substeps with a self-collision above 10 N; q_soft (J, 2) the soft joint limits."""
@@ -336,13 +384,25 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
         swing_target = swing_target[..., None]
     clearance = jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
                         * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up
+    phase_clearance = jnp.zeros_like(clearance)
+    phase_reference = jnp.zeros_like(clearance)
+    if phase_mode:
+        _, wave = phase_swing(t)
+        phase_target = wave * jnp.maximum(swing_target, PHASE_FOOT_HEIGHT)
+        phase_clearance = jnp.sum(jnp.minimum(kin.foot_h - phase_target, 0.0) ** 2, -1)
+        clearance = jnp.zeros_like(clearance)  # replace, rather than double-count, the original clearance term
+        waves = jnp.concatenate((jnp.tile(wave[:, :1], (1, 3)), jnp.tile(wave[:, 1:], (1, 3))), -1)
+        reference = DEFAULT_Q[PHASE_JOINT_IDX] + PHASE_JOINT_OFFSET * waves
+        error = jnp.mean(jnp.square((q1[:, PHASE_JOINT_IDX] - reference) / PHASE_JOINT_STD), -1)
+        phase_reference = error * moving_up * jnp.asarray(gait_ref, jnp.float32)
     flight = jnp.prod(1 - contact, axis=-1) * moving_up
     over_speed = jnp.clip((jnp.abs(qd1) - VELOCITY_LIMIT) / VELOCITY_LIMIT, 0.0, 4.0)
     std = jnp.where(active[:, None] > 0, POSTURE_WALK_STD, POSTURE_STD)
     posture = jnp.exp(-jnp.mean(jnp.square((q1 - DEFAULT_Q) / std), -1))
     return {"posture": up * posture, "track_lin": (1 - rec) * lin, "track_ang": (1 - rec) * ang, "rise": rec * (2.0 * low + 2.0 * tilt), "body_ang_vel_xy": (1 - rec) * root_rot,
             "termination": terminated, "joint_acc": jnp.sum(jnp.square(acc), -1), "joint_speed": (1 - rec) * jnp.sum(jnp.square(over_speed), -1),
-            "joint_limits": lim, "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_clearance": clearance, "foot_flight": flight,
+            "joint_limits": lim, "action_rate": jnp.sum(jnp.square(a - a_prev), -1), "foot_clearance": clearance,
+            "phase_foot_clearance": phase_clearance, "phase_joint_reference": phase_reference, "foot_flight": flight,
             "foot_slip": slip, "self_collision": collisions}  # fmt: skip
 
 
@@ -351,9 +411,12 @@ def weighted(terms):
 
 
 # ------------------------------------------------------------------ domain randomization (at start-up, once per env)
-FOOT_FRICTION = (0.3, 1.2)  # one value shared by the foot geoms of an env
+FOOT_FRICTION = (0.3, 1.6)  # v5arm startup range, one value shared by the foot geoms of an env
+FOOT_SOLREF_T = (0.02, 0.05)  # foot contact time constant, sampled once per environment
 N_FOOT_GEOMS = 2  # one native ankle-roll collision mesh per foot
 ENCODER_BIAS = 0.015  # +- rad per joint
-TORSO_COM = (0.025, 0.025, 0.03)  # +- m added to torso_link's CoM
+ANKLE_SAG_DEG = (-10.0, 2.0)  # mirrored left +s / right -s, resampled on episode reset
+TORSO_COM_X = (-0.025, 0.02)  # v5arm torso fore/aft offset; no torso Y/Z randomization
+BASE_COM = 0.01  # +- m independently on base_link X/Y/Z
 FOOT_CONTACT_H, FOOT_CONTACT_SOFT = 0.001, 0.001  # imagination: a foot whose lowest sole point is within 1 mm of the floor touches it
 SELF_FORCE = 10.0  # N: a self-contact above this counts

@@ -53,7 +53,7 @@ def test_reset_banks_and_amp_windows(sim):
     assert world.actuator_forcerange.shape == (16, env.J, 2)
     np.testing.assert_allclose(np.asarray(world.actuator_forcerange[..., 1]), np.asarray(world.act.effort), rtol=1e-6)
     mass_ratio = np.asarray(world.body_mass[:, sim.torso]) / sim.m.body_mass[sim.torso]
-    assert np.all((mass_ratio >= env.MASS_SCALE[0]) & (mass_ratio <= env.MASS_SCALE[1]))
+    assert np.all((mass_ratio >= env.TORSO_MASS_SCALE[0]) & (mass_ratio <= env.TORSO_MASS_SCALE[1]))
     qpos, qvel, was_up = sim._fresh(jax.random.PRNGKey(1), world)
     assert qpos.shape == (16, 7 + env.J) and qvel.shape == (16, 6 + env.J)
     assert bool(jnp.isfinite(qpos).all() and jnp.isfinite(qvel).all())
@@ -91,7 +91,7 @@ def test_native_assets_and_command_envelope(sim):
             assert sim.m.geom_condim[g] == 3 and float(sim.m.geom_friction[g, 0]) == 1.0
         else:
             assert sim.m.geom_condim[g] == 1
-    assert sum(len(native_hull_vertices(sim.m, k)) for k in range(sim.m.nmesh)) == 3458
+    assert sum(len(native_hull_vertices(sim.m, k)) for k in range(sim.m.nmesh)) == 4689
 
     manifest = json.loads((ROOT / "assets/roborigo/build_manifest.json").read_text(encoding="utf-8"))
     assert manifest["native_meshes"] and len(manifest["mesh_sha256"]) == 22

@@ -1,0 +1,27 @@
+{
+  "note": "漏算硬件：躯干板卡+空开+腰段线束（已扣掉主电源/主控线束 120 g 与躯干侧 86.142 g，维持总质量 10.000 kg）、各关节电机线。附加质量按质点加在连杆原质心处，不改 COM/惯量。目标总质量 10.000000 kg。",
+  "_order": "同 tools/apply_hardware_mass.py --additions",
+  "links": {
+    "torso_link": 0.45948,
+    "left_thigh_pitch_link": 0.022,
+    "right_thigh_pitch_link": 0.022,
+    "left_thigh_roll_link": 0.01,
+    "right_thigh_roll_link": 0.01,
+    "left_thigh_yaw_link": 0.015,
+    "right_thigh_yaw_link": 0.015,
+    "left_knee_link": 0.02,
+    "right_knee_link": 0.02,
+    "left_ankle_pitch_link": 0.008,
+    "right_ankle_pitch_link": 0.008,
+    "left_ankle_roll_link": 0.006,
+    "right_ankle_roll_link": 0.006,
+    "left_arm_pitch_link": 0.015,
+    "right_arm_pitch_link": 0.015,
+    "left_arm_roll_link": 0.007,
+    "right_arm_roll_link": 0.007,
+    "left_arm_yaw_link": 0.011,
+    "right_arm_yaw_link": 0.011,
+    "left_elbow_pitch_link": 0.009,
+    "right_elbow_pitch_link": 0.009
+  }
+}

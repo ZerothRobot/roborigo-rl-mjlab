@@ -1,32 +1,34 @@
 {
-  "source": "C:\\Users\\admin\\Documents\\ZerothRobot\\roborigo-description\\assets\\roborigo\\mjcf\\roborigo.xml",
-  "source_sha256": "46546b865b02ae58c9a511e11b9e30554e5e1381fd418c70b54f8b75fa85f883",
+  "source": "assets\\roborigo\\urdf\\Roborigo.urdf",
+  "source_sha256": "46617b40c932bcf5b14b0dcc901656fc01ea0027afe0aef43f22833ace0f4a76",
+  "source_total_mass": 10.0,
+  "default_height": 0.38018480287871786,
   "native_meshes": true,
   "visual_geoms": 22,
   "collision_geoms": 22,
   "mesh_sha256": {
-    "base_link.STL": "68d4f61da9d405f87f5256965e7985c101c58f40ad4a0421325fcc7c6d933a7e",
-    "link_3.STL": "bf8e6903b1518d32471aeb816bb76fb43a91aebea96c6c82e66e783cb85ab4f1",
-    "link_2.STL": "5a728da0628039fc07614d961564b496b89702f52019a4bd13b149d5b72400f5",
-    "link_1.STL": "0f464728244121cf4d90da28c335b5b7aa4baa5ccd9643ea25355b2084d35df8",
-    "link_4.STL": "609e68f15c07ce82861ccf2bf7347997537dfd5785aeac19415112effd671b8b",
-    "link_5.STL": "4e26e3f0b28ef52df262cf2e5d6b170231e9b5a9d9262800a33d8d64da9eae16",
-    "link_6.STL": "344e7bad654c4e6c82d04157a17d2a4e6cdcd741d102c8b36ae6749111f637d2",
-    "link_9.STL": "1cdb630455b0eed099adca10a8c2b72506b6f19ce191af2f15dcd7ec221d1ccd",
-    "link_8.STL": "a5786f2d025c0b219eeb137c9ba7ef0e66f05e0f30f72de6310a39a145826a2c",
-    "link_7.STL": "4c9cb485d717ccf00438674f7b9f12eebc951eaa2164f675a797123cb04e4f06",
-    "link_10.STL": "c6150ffc4c5c14dcb6294654c7e6986d86511ce0170e6c85da60b4fe47d63224",
-    "link_11.STL": "9186f12e21b3f8f71bc065187ec3ee0ea663408529a127d8589fd9ad6a23ce7f",
-    "link_12.STL": "e358c625a6275754f25b1cc48463eff651410d9fa44e670dbbbe4d621edff0e5",
-    "link_13.STL": "9457fec9d330506be6f49ca7227d49bfcca8fd05a7219fab3eae29bd5e97fd02",
-    "link_14.STL": "80cddbeaa996a42dbc093ebf6884a6383563ce4ebe728418f5823639fb19ea05",
-    "link_15.STL": "0b4a17628818eed06b739d77c443598a811898307ddb0dd381520f0d8b423a5e",
-    "link_16.STL": "785aaef0f2b2e14253c787e02d00e16236521d02512b6592bafcdee74fa8351e",
-    "link_17.STL": "4a848f6ebcba59b563f2c656dac8318b32c2d6a8474475fea95f6340fdff7e04",
-    "link_19.STL": "b9e1efd2193b12005e286a4368942f2af99182a909d5e030009bdc9a9599bbbe",
-    "link_20.STL": "84b2230a8b5bc807d0a900b15918174cefd4644b97048b003dc78b76bc34c342",
-    "link_21.STL": "7a842fa74c0815c07b0225c04ba18ac66100e6cb0e9fd97f4ede815f3ec3e4c8",
-    "link_22.STL": "c6d287d7bee3bdde01cfda3a1db215dd53a09404b9ac4c17a820d59e00853706"
+    "base_link.STL": "582a1c8cc51577773f1b61e09204fb442f1a782f93b3e766adea064b80bf6cf9",
+    "link_3.STL": "4602619ed048740e6502e27707f58f6a41c84655e8a20e4f6a431ccda5b3f982",
+    "link_2.STL": "447b5fb3d80ef9fe406949c34ecdad2e3d865d1188a895a6f738e339e93e7393",
+    "link_1.STL": "09907924c617ee0747353feb89c4e291f870102deaa60ee12afb4c0ab3cf58f8",
+    "link_4.STL": "52c36889ee827d7fb8c0f2e4575456b1656395c3c072d035629bc19905352782",
+    "link_5.STL": "b50e476ad042cf0491957a2c67bdf71ff170c2e003e6068e09c7e4548fc33bea",
+    "link_6.STL": "7b120f67d2fb3e7307a9993999d7170c75e1a4e70c2aec8360a4bf03f46fed9a",
+    "link_9.STL": "afc0f01351d39fb7196d51824006fddcf708470f8b54090e813c6b8adb870d3e",
+    "link_8.STL": "f766a714877983dece0b37aaa1730e74a8f1096fbb7a38a17fea641bb7af1bfd",
+    "link_7.STL": "f0a66bd4bcf98adce48d930526c0eecb687abcdcbc0b0dd95d27fdfa39dd36b7",
+    "link_10.STL": "694c95f23957ff9b074d6e1a7c50083f0414afb4be8e4d9b8fe3a6d8d1255ae1",
+    "link_11.STL": "088dfcf0a9e4f00e1acc06bd1d9f1395012ceaf342935689b874ca9b50e94c8f",
+    "link_12.STL": "620a18fe01e1177991eab5990dc67c6616d7283cde82f73c55f4a3517d314cd1",
+    "link_13.STL": "cdb111452fec4d852941ae4ee345868f9361b04d88769895518343b80ddf2bed",
+    "link_14.STL": "a13a19997d5b1112b334fd9a4b9bf56760ef9e9efb1438c98c31f30da28c4127",
+    "link_15.STL": "a8d9d32d49509480845481508791c977f935282495e381f07db179a9c4af9615",
+    "link_16.STL": "03779ebffef7b8e97bbaf42d89108553e687961830bb84507e289dd9820dbde4",
+    "link_17.STL": "d6e131ab7467b90a25a347f2247981e8d722839dff4d50f2fb1bcddd9a74a55c",
+    "link_19.STL": "a8615df7c0feabf4bf7fd03151b8ae4ccfa74f0c2f10a1d28c4c6ad48408ae4f",
+    "link_20.STL": "41a727a37d7a5704edb315c09a1421ff2e55330d47accd907c12dc1ebd297ce5",
+    "link_21.STL": "26a354de6394b66f862fe05e38bf9c7aa696c6d8ed33867fdc134f25f2a9db19",
+    "link_22.STL": "68ee71d154df0822d0bbc80975a2faaedd740bfe49439d84e890badd848adead"
   },
   "excluded_body_pairs": [
     [
@@ -37,14 +39,5 @@
       "right_knee_link",
       "right_ankle_roll_link"
     ]
-  ],
-  "mechanics_max_abs_error": {
-    "body_mass": 0.0,
-    "body_inertia": 0.0,
-    "body_ipos": 0.0,
-    "body_iquat": 0.0,
-    "jnt_axis": 0.0,
-    "jnt_range": 0.0,
-    "jnt_pos": 0.0
-  }
+  ]
 }
