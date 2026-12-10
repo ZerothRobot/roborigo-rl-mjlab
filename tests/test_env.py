@@ -198,9 +198,9 @@ def test_rewards_and_amp_frame_shapes():
     assert env.WEIGHTS["phase_joint_reference"] == -.6
     assert env.WEIGHTS["foot_gait"] == .5
     assert env.WEIGHTS["action_rate"] == -.15
-    assert env.WEIGHTS["joint_acc"] == -1.5e-6
+    assert env.WEIGHTS["joint_acc"] == -7.5e-7
     assert env.WEIGHTS["body_ang_vel"] == -.1
-    assert env.WEIGHTS["body_pitch_roll_ang_vel"] == -1.0
+    assert env.WEIGHTS["body_pitch_roll_ang_vel"] == -2.0
     assert env.WEIGHTS["swing_foot_orientation"] == -1.5
     np.testing.assert_allclose(np.asarray(rough_weighted["action_rate"]), env.DT * -.15 * rough["action_rate"])
     np.testing.assert_allclose(np.asarray(env.weighted(rough)["action_rate"]), np.asarray(rough_weighted["action_rate"]))

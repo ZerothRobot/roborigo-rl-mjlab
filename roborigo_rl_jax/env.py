@@ -376,10 +376,10 @@ SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 # ------------------------------------------------------------------ Student-Gen3 v5 rewards (all weighted terms are DT-scaled)
 WEIGHTS = {
     "track_lin": 2.0, "track_ang": 1.5, "body_orientation": -1.5, "posture": 1.0,
-    "action_rate": -0.15, "joint_acc": -1.5e-6, "joint_limits": -10.0,
+    "action_rate": -0.15, "joint_acc": -7.5e-7, "joint_limits": -10.0,
     "foot_gait": .5, "foot_clearance": -2.5, "foot_slip": -.25,
     "soft_landing": -.001, "stand_still": -1.0, "body_ang_vel": -.1,
-    "body_pitch_roll_ang_vel": -1.0, "phase_joint_reference": -.6,
+    "body_pitch_roll_ang_vel": -2.0, "phase_joint_reference": -.6,
     "feet_air_time": 1.0, "swing_foot_orientation": -1.5,
     "feet_lateral_distance": -.25, "swing_lateral_path": -.2,
     "arm_swing": 0.0,  # stage 2: restore the source +0.8 only after stable walking

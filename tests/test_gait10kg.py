@@ -59,7 +59,7 @@ def test_full_gen3_phase_and_weights_are_not_downgraded_on_terrain():
     np.testing.assert_allclose(phase_obs, [[0, 1], [0, 1]], atol=1e-7)
     assert bool(active.all())
     assert env.OBS_DIM == 296 and env.FRAME_DIM == 74
-    expected = {"action_rate": -.15, "joint_acc": -1.5e-6, "body_ang_vel": -.1, "body_pitch_roll_ang_vel": -1.0,
+    expected = {"action_rate": -.15, "joint_acc": -7.5e-7, "body_ang_vel": -.1, "body_pitch_roll_ang_vel": -2.0,
                 "foot_gait": .5, "foot_clearance": -2.5, "feet_air_time": 1.0,
                 "phase_joint_reference": -.6, "swing_foot_orientation": -1.5}
     for key, value in expected.items():
