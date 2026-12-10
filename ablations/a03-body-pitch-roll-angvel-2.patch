@@ -1,0 +1,41 @@
+diff --git a/roborigo_rl_jax/env.py b/roborigo_rl_jax/env.py
+index a2b6ae6..12727c5 100644
+--- a/roborigo_rl_jax/env.py
++++ b/roborigo_rl_jax/env.py
+@@ -379,7 +379,7 @@ WEIGHTS = {
+     "action_rate": -0.15, "joint_acc": -7.5e-7, "joint_limits": -10.0,
+     "foot_gait": .5, "foot_clearance": -2.5, "foot_slip": -.25,
+     "soft_landing": -.001, "stand_still": -1.0, "body_ang_vel": -.1,
+-    "body_pitch_roll_ang_vel": -1.0, "phase_joint_reference": -.6,
++    "body_pitch_roll_ang_vel": -2.0, "phase_joint_reference": -.6,
+     "feet_air_time": 1.0, "swing_foot_orientation": -1.5,
+     "feet_lateral_distance": -.25, "swing_lateral_path": -.2,
+     "arm_swing": 0.0,  # stage 2: restore the source +0.8 only after stable walking
+diff --git a/tests/test_env.py b/tests/test_env.py
+index 78ce390..be26d20 100644
+--- a/tests/test_env.py
++++ b/tests/test_env.py
+@@ -198,8 +198,9 @@ def test_rewards_and_amp_frame_shapes():
+     assert env.WEIGHTS["phase_joint_reference"] == -.6
+     assert env.WEIGHTS["foot_gait"] == .5
+     assert env.WEIGHTS["action_rate"] == -.15
++    assert env.WEIGHTS["joint_acc"] == -7.5e-7
+     assert env.WEIGHTS["body_ang_vel"] == -.1
+-    assert env.WEIGHTS["body_pitch_roll_ang_vel"] == -1.0
++    assert env.WEIGHTS["body_pitch_roll_ang_vel"] == -2.0
+     assert env.WEIGHTS["swing_foot_orientation"] == -1.5
+     np.testing.assert_allclose(np.asarray(rough_weighted["action_rate"]), env.DT * -.15 * rough["action_rate"])
+     np.testing.assert_allclose(np.asarray(env.weighted(rough)["action_rate"]), np.asarray(rough_weighted["action_rate"]))
+diff --git a/tests/test_gait10kg.py b/tests/test_gait10kg.py
+index a030dc7..b51bc22 100644
+--- a/tests/test_gait10kg.py
++++ b/tests/test_gait10kg.py
+@@ -59,7 +59,7 @@ def test_full_gen3_phase_and_weights_are_not_downgraded_on_terrain():
+     np.testing.assert_allclose(phase_obs, [[0, 1], [0, 1]], atol=1e-7)
+     assert bool(active.all())
+     assert env.OBS_DIM == 296 and env.FRAME_DIM == 74
+-    expected = {"action_rate": -.15, "body_ang_vel": -.1, "body_pitch_roll_ang_vel": -1.0,
++    expected = {"action_rate": -.15, "joint_acc": -7.5e-7, "body_ang_vel": -.1, "body_pitch_roll_ang_vel": -2.0,
+                 "foot_gait": .5, "foot_clearance": -2.5, "feet_air_time": 1.0,
+                 "phase_joint_reference": -.6, "swing_foot_orientation": -1.5}
+     for key, value in expected.items():
