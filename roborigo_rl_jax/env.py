@@ -376,7 +376,7 @@ SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 # ------------------------------------------------------------------ Student-Gen3 v5 rewards (all weighted terms are DT-scaled)
 WEIGHTS = {
     "track_lin": 2.0, "track_ang": 1.5, "body_orientation": -1.5, "posture": 1.0,
-    "action_rate": -0.15, "joint_acc": -7.5e-7, "joint_limits": -10.0,
+    "action_rate": -0.30, "joint_acc": -7.5e-7, "joint_limits": -10.0,
     "foot_gait": .5, "foot_clearance": -2.5, "foot_slip": -.25,
     "soft_landing": -.001, "stand_still": -1.0, "body_ang_vel": -.1,
     "body_pitch_roll_ang_vel": -1.0, "phase_joint_reference": -.6,
