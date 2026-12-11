@@ -832,7 +832,10 @@ def load_actor(carry, path, ode=None):
                 raise ValueError(f"{path}: obs_norm/{name} has {a.shape}, expected {value.shape}")
             norm[name] = jnp.asarray(a)
         norm["count"] = jnp.asarray(2e8, dtype=carry["obs_norm"]["count"].dtype)
-    return {**carry, "pi": avg, "avg": avg, "obs_norm": norm}
+    # Live and averaged actors must own distinct device buffers. Sharing the
+    # same arrays makes JIT donation receive one buffer through two leaves.
+    pi = jax.tree.map(lambda x: jnp.array(x, copy=True), avg)
+    return {**carry, "pi": pi, "avg": avg, "obs_norm": norm}
 
 
 def parse(argv=None) -> Config:

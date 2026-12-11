@@ -316,6 +316,14 @@ def test_actor_only_init_restores_average_and_freezes_obs_norm(tmp_path):
     for actual, expected in zip(got["pi"], avg):
         for key in expected:
             np.testing.assert_array_equal(np.asarray(actual[key]), np.asarray(expected[key]))
+    # R01 regression: live/average actors may have equal values but cannot
+    # alias one device buffer when a compiled program donates its input carry.
+    for live_layer, avg_layer in zip(got["pi"], got["avg"]):
+        for key in live_layer:
+            assert live_layer[key] is not avg_layer[key]
+    touched = jax.jit(lambda state: jax.tree.map(lambda x: x + 0.0, state), donate_argnums=(0,))(
+        {"pi": got["pi"], "avg": got["avg"]})
+    assert finite_tree(touched)
     np.testing.assert_array_equal(np.asarray(got["obs_norm"]["mean"]), flat["obs_norm/mean"])
     np.testing.assert_array_equal(np.asarray(got["obs_norm"]["var"]), flat["obs_norm/var"])
     assert float(got["obs_norm"]["count"]) == pytest.approx(2e8)
