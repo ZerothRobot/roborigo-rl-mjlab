@@ -1,0 +1,35 @@
+diff --git a/roborigo_rl_jax/train.py b/roborigo_rl_jax/train.py
+index c7fc207..84015fb 100644
+--- a/roborigo_rl_jax/train.py
++++ b/roborigo_rl_jax/train.py
+@@ -832,7 +832,10 @@ def load_actor(carry, path, ode=None):
+                 raise ValueError(f"{path}: obs_norm/{name} has {a.shape}, expected {value.shape}")
+             norm[name] = jnp.asarray(a)
+         norm["count"] = jnp.asarray(2e8, dtype=carry["obs_norm"]["count"].dtype)
+-    return {**carry, "pi": avg, "avg": avg, "obs_norm": norm}
++    # Live and averaged actors must own distinct device buffers. Sharing the
++    # same arrays makes JIT donation receive one buffer through two leaves.
++    pi = jax.tree.map(lambda x: jnp.array(x, copy=True), avg)
++    return {**carry, "pi": pi, "avg": avg, "obs_norm": norm}
+ 
+ 
+ def parse(argv=None) -> Config:
+diff --git a/tests/test_roborigo_pipeline.py b/tests/test_roborigo_pipeline.py
+index 45798d8..39c1aaa 100644
+--- a/tests/test_roborigo_pipeline.py
++++ b/tests/test_roborigo_pipeline.py
+@@ -316,6 +316,14 @@ def test_actor_only_init_restores_average_and_freezes_obs_norm(tmp_path):
+     for actual, expected in zip(got["pi"], avg):
+         for key in expected:
+             np.testing.assert_array_equal(np.asarray(actual[key]), np.asarray(expected[key]))
++    # R01 regression: live/average actors may have equal values but cannot
++    # alias one device buffer when a compiled program donates its input carry.
++    for live_layer, avg_layer in zip(got["pi"], got["avg"]):
++        for key in live_layer:
++            assert live_layer[key] is not avg_layer[key]
++    touched = jax.jit(lambda state: jax.tree.map(lambda x: x + 0.0, state), donate_argnums=(0,))(
++        {"pi": got["pi"], "avg": got["avg"]})
++    assert finite_tree(touched)
+     np.testing.assert_array_equal(np.asarray(got["obs_norm"]["mean"]), flat["obs_norm/mean"])
+     np.testing.assert_array_equal(np.asarray(got["obs_norm"]["var"]), flat["obs_norm/var"])
+     assert float(got["obs_norm"]["count"]) == pytest.approx(2e8)
