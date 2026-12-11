@@ -1,0 +1,189 @@
+diff --git a/docs/terrain-ablations-90m.md b/docs/terrain-ablations-90m.md
+index 1bf9069..2a5b228 100644
+--- a/docs/terrain-ablations-90m.md
++++ b/docs/terrain-ablations-90m.md
+@@ -48,6 +48,14 @@ R04 排除了抬脚定义作为 R03 平滑性收益的主要来源。R05 回到
+ 
+ 其余初始化、冻结归一化、新训练状态、`reset_floor=0.2`、L10、DR、课程、优化器、seed、完整平地奖励、`amp_loco_w=0`、起身 AMP 和逐电机恢复功率约束全部保持 R02B 配置。启动器为 `tools/train_gen3_terrain_r05_90m.sh`。判定仍同时要求地形、跟踪、跌倒、直立、起身、回合和未加权平滑性，不因动作变化下降就自动视为整体更优。
+ 
++R05 已正常完成 `9050` 次迭代、`5412.6763` 秒（90.21 分钟）和 74,399,744 环境步，最终 checkpoint 为 `ckpt/0008.npz`。相同 `it 8550–9000` 窗口中，R05/R02B 地形分别为 L5.578/L6.613，线速度跟踪 0.679/0.625，角速度跟踪 0.752/0.642，跌倒 21.26%/22.68%，直立 0.9799/0.9820，起身 98.43%/98.82%，平均回合 519.8/450.5，动作变化 3.552/8.477，关节加速度 79221/156428，相位偏差 2.159/2.274。只恢复全量 action_rate 权重解释了 R02B 到 R03 的大部分平滑性收益，并同时改善线/角速度跟踪、跌倒和回合，代价是地形下降约 1.04 级、起身率小幅下降；R05 是当前最均衡的训练候选，但角速度跟踪和跌倒仍明显落后于 12450 成熟窗口，不能自动部署。全程无 NaN/Inf、CCD、WM 门控或发散，`gn_gated` 最大 0.02。完整数据见 `ablations/r05-comparison.json`。
++
++## R06 单变量：在 R05 上只恢复全量相位关节参考权重
++
++R05 的相位关节参考偏差仍为 2.159，而 R03 和 12450 成熟窗口分别约为 0.534 和 0.582；R05 的角速度跟踪也仍低于 R03。R06 以 R05 为父实验，保留弱地形速度加权抬脚、全量 action_rate 和其余全部弱权重，只把地形 `phase_joint_reference` 从 `-0.06` 恢复为 12450 的 `-0.6`。新增 `terrain_rewards=weak_full_action_phase`；R05/R06 隔离该相位权重的贡献。
++
++其余初始化、冻结归一化、新训练状态、`reset_floor=0.2`、L10、DR、课程、优化器、seed、完整平地奖励、`amp_loco_w=0`、起身 AMP 和逐电机恢复功率约束全部保持 R05 配置。启动器为 `tools/train_gen3_terrain_r06_90m.sh`。本轮检验相位约束能否缩小姿态和跟踪差距，同时明确其地形、跌倒、起身和平滑性代价；不预设更接近 R03 的相位偏差就整体更优。
++
+ ## 判定与接续
+ 
+ 1. 与当前 DR 对齐基线在 60、90 分钟及相同迭代窗口比较地形、线/角速度跟踪、跌倒、直立、起身率、平均回合和奖励分项。
+diff --git a/roborigo_rl_jax/env.py b/roborigo_rl_jax/env.py
+index 1bb3887..84026ea 100644
+--- a/roborigo_rl_jax/env.py
++++ b/roborigo_rl_jax/env.py
+@@ -522,6 +522,8 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
+     while retaining the weak R01/R02 terrain weights. ``weak_full_action_rate``
+     retains the weak clearance and all weak weights except the full action-rate
+     penalty, isolating that single smoothness weight from R02B.
++    ``weak_full_action_phase`` additionally restores only the full phase-joint
++    reference weight, isolating that phase weight from R05.
+     target is the effective delayed joint target. Real and imagined rollouts both
+     use the nominal actuator model for the same recovery-only per-joint power
+     violation; current DR keeps those actuator parameters fixed and replay stores
+@@ -567,7 +569,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
+     full_rough_clearance = jnp.sum(jnp.square(jnp.clip((rough_des - kin.foot_h) / base_target, min=0.0)) * swing, -1)
+     if not terrain_adaptive:
+         clearance = flat_clearance
+-    elif terrain_rewards in ("weak", "weak_full_action_rate"):
++    elif terrain_rewards in ("weak", "weak_full_action_rate", "weak_full_action_phase"):
+         clearance = weak_rough_clearance
+     elif terrain_rewards in ("full", "weak_weights_full_clearance"):
+         clearance = full_rough_clearance
+@@ -666,12 +668,14 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
+ 
+ def weighted(terms, terrain_adaptive=False, terrain_rewards="weak"):
+     """Apply one fixed reward-weight set per rollout; recovery gating is in `terms`."""
+-    if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate"):
++    if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate", "weak_full_action_phase"):
+         raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
+-    weak_weights = terrain_rewards in ("weak", "weak_weights_full_clearance", "weak_full_action_rate")
++    weak_weights = terrain_rewards in ("weak", "weak_weights_full_clearance", "weak_full_action_rate", "weak_full_action_phase")
+     weights = {**WEIGHTS, **ROUGH_WEIGHTS} if terrain_adaptive and weak_weights else WEIGHTS
+-    if terrain_adaptive and terrain_rewards == "weak_full_action_rate":
++    if terrain_adaptive and terrain_rewards in ("weak_full_action_rate", "weak_full_action_phase"):
+         weights = {**weights, "action_rate": WEIGHTS["action_rate"]}
++    if terrain_adaptive and terrain_rewards == "weak_full_action_phase":
++        weights = {**weights, "phase_joint_reference": WEIGHTS["phase_joint_reference"]}
+     return {k: DT * weights[k] * terms[k] for k in TERMS}
+ 
+ 
+diff --git a/roborigo_rl_jax/sim.py b/roborigo_rl_jax/sim.py
+index a39964d..d9ad03d 100644
+--- a/roborigo_rl_jax/sim.py
++++ b/roborigo_rl_jax/sim.py
+@@ -267,7 +267,7 @@ class Sim:
+         self.naconmax, self.naccdmax = contact_budget(num_envs, nconmax, nccdmax)
+         self.reset_floor, self.prob_shove, self.push = reset_floor, prob_shove, push
+         self.course = TerrainCourse() if terrain else None
+-        if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate"):
++        if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate", "weak_full_action_phase"):
+             raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
+         self.terrain_rewards = terrain_rewards
+         self.terrain_max_level = min(terrain_max_level, self.course.origins.shape[0] - 1) if self.course is not None else 0
+diff --git a/tests/test_env.py b/tests/test_env.py
+index 644432b..2e3eff0 100644
+--- a/tests/test_env.py
++++ b/tests/test_env.py
+@@ -261,6 +261,13 @@ def test_rewards_and_amp_frame_shapes():
+     action_clearance = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
+                              profile="weak_full_action_rate")
+     np.testing.assert_allclose(np.asarray(action_clearance["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
++    action_phase = env.weighted(rough, terrain_adaptive=True, terrain_rewards="weak_full_action_phase")
++    np.testing.assert_allclose(np.asarray(action_phase["action_rate"]), env.DT * -.15 * rough["action_rate"])
++    np.testing.assert_allclose(np.asarray(action_phase["phase_joint_reference"]), env.DT * -.6 * rough["phase_joint_reference"])
++    np.testing.assert_allclose(np.asarray(action_phase["foot_gait"]), env.DT * .25 * rough["foot_gait"])
++    phase_clearance = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
++                            profile="weak_full_action_phase")
++    np.testing.assert_allclose(np.asarray(phase_clearance["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
+     np.testing.assert_allclose(np.asarray(rough_weighted["feet_air_time"]), env.DT * .20 * rough["feet_air_time"])
+     np.testing.assert_allclose(np.asarray(rough_weighted["phase_joint_reference"]), env.DT * -.06 * rough["phase_joint_reference"])
+     np.testing.assert_allclose(np.asarray(rough_weighted["body_pitch_roll_ang_vel"]), 0., atol=0)
+diff --git a/tests/test_gait10kg.py b/tests/test_gait10kg.py
+index c4bba2d..293fddc 100644
+--- a/tests/test_gait10kg.py
++++ b/tests/test_gait10kg.py
+@@ -93,6 +93,8 @@ def test_gen3_flat_weights_stay_full_and_rough_uses_weak_priors():
+         assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_weights_full_clearance")[key] == pytest.approx(env.DT * rough.get(key, value))
+         isolated = value if key == "action_rate" else rough.get(key, value)
+         assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_full_action_rate")[key] == pytest.approx(env.DT * isolated)
++        phase_isolated = value if key in ("action_rate", "phase_joint_reference") else rough.get(key, value)
++        assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_full_action_phase")[key] == pytest.approx(env.DT * phase_isolated)
+ 
+ 
+ def test_terrain_curriculum_cap_is_task_configurable(sim):
+@@ -107,6 +109,9 @@ def test_terrain_curriculum_cap_is_task_configurable(sim):
+     action_rate = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
+                       terrain_rewards="weak_full_action_rate")
+     assert action_rate.terrain_rewards == "weak_full_action_rate"
++    action_phase = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
++                       terrain_rewards="weak_full_action_phase")
++    assert action_phase.terrain_rewards == "weak_full_action_phase"
+ 
+ 
+ def test_group_delays_preserve_command_phase_and_action_channels():
+diff --git a/tools/train_gen3_terrain_r06_90m.sh b/tools/train_gen3_terrain_r06_90m.sh
+new file mode 100644
+index 0000000..bf1c531
+--- /dev/null
++++ b/tools/train_gen3_terrain_r06_90m.sh
+@@ -0,0 +1,70 @@
++#!/usr/bin/env bash
++# R06: R05 with only the terrain phase-joint reference weight restored to 12450.
++set -euo pipefail
++cd "$(dirname "$0")/.."
++
++RUN_DIR="${1:?usage: train_gen3_terrain_r06_90m.sh RUN_DIR [SEED] [INIT_ACTOR_NPZ]}"
++SEED="${2:-0}"
++INIT_ACTOR="${3:-runs/gen3-dr-aligned-reset040-seed0-3h/ckpt/0011.npz}"
++if [[ -e "$RUN_DIR/config.json" ]]; then
++  echo "Refusing to mix a new run into an existing $RUN_DIR" >&2
++  exit 2
++fi
++if [[ ! -f "$INIT_ACTOR" ]]; then
++  echo "Actor initialization checkpoint not found: $INIT_ACTOR" >&2
++  exit 2
++fi
++mkdir -p "$RUN_DIR" .tmp
++export TMPDIR="$PWD/.tmp"
++
++# Keep R05's weak terrain clearance, full action-rate weight and every other
++# weak weight unchanged. Only phase_joint_reference changes from -0.06 to -0.6.
++# Flat rewards, get-up AMP, loco AMP=0 and per-motor recovery power caps stay fixed.
++exec .venv/bin/python -m roborigo_rl_jax.train \
++  --log_dir "$RUN_DIR" \
++  --seed "$SEED" \
++  --minutes 90 \
++  --ckpt_minutes 10 \
++  --log_every 50 \
++  --num_envs 8192 \
++  --nconmax 64 \
++  --nccdmax 8 \
++  --njmax 640 \
++  --terrain 1 \
++  --terrain_max_level 10 \
++  --terrain_rewards weak_full_action_phase \
++  --init_actor "$INIT_ACTOR" \
++  --reset_floor 0.2 \
++  --prob_shove 0.2 \
++  --push 1 \
++  --random_start 1 \
++  --buffer_steps 150 \
++  --warmup_steps 32 \
++  --wm_only_iters 200 \
++  --wm_batches 3 \
++  --wm_batch 2048 \
++  --wm_gate 2.0 \
++  --wm_eval 1 \
++  --horizon 48 \
++  --pi_batch 2048 \
++  --pi_updates 2 \
++  --pi_micro 1 \
++  --imag_unroll 4 \
++  --imag_remat full \
++  --mm_bf16 imag \
++  --critic 1 \
++  --critic_epochs 5 \
++  --critic_mb 4 \
++  --ppo_frac 0.1 \
++  --ppo_len 8 \
++  --amp_lerp 0 \
++  --amp_loco_w 0.0 \
++  --amp_w 0.5 \
++  --amp_getup 1 \
++  --amp_getup_full 1 \
++  --amp_frames 10 \
++  --amp_sampling command \
++  --amp_delay 500 \
++  --amp_ramp 4000 \
++  --amp_disc_steps 2 \
++  --amp_batch 4096

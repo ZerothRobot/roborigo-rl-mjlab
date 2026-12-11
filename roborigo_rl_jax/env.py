@@ -522,6 +522,8 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     while retaining the weak R01/R02 terrain weights. ``weak_full_action_rate``
     retains the weak clearance and all weak weights except the full action-rate
     penalty, isolating that single smoothness weight from R02B.
+    ``weak_full_action_phase`` additionally restores only the full phase-joint
+    reference weight, isolating that phase weight from R05.
     target is the effective delayed joint target. Real and imagined rollouts both
     use the nominal actuator model for the same recovery-only per-joint power
     violation; current DR keeps those actuator parameters fixed and replay stores
@@ -567,7 +569,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     full_rough_clearance = jnp.sum(jnp.square(jnp.clip((rough_des - kin.foot_h) / base_target, min=0.0)) * swing, -1)
     if not terrain_adaptive:
         clearance = flat_clearance
-    elif terrain_rewards in ("weak", "weak_full_action_rate"):
+    elif terrain_rewards in ("weak", "weak_full_action_rate", "weak_full_action_phase"):
         clearance = weak_rough_clearance
     elif terrain_rewards in ("full", "weak_weights_full_clearance"):
         clearance = full_rough_clearance
@@ -666,12 +668,14 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
 
 def weighted(terms, terrain_adaptive=False, terrain_rewards="weak"):
     """Apply one fixed reward-weight set per rollout; recovery gating is in `terms`."""
-    if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate"):
+    if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate", "weak_full_action_phase"):
         raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
-    weak_weights = terrain_rewards in ("weak", "weak_weights_full_clearance", "weak_full_action_rate")
+    weak_weights = terrain_rewards in ("weak", "weak_weights_full_clearance", "weak_full_action_rate", "weak_full_action_phase")
     weights = {**WEIGHTS, **ROUGH_WEIGHTS} if terrain_adaptive and weak_weights else WEIGHTS
-    if terrain_adaptive and terrain_rewards == "weak_full_action_rate":
+    if terrain_adaptive and terrain_rewards in ("weak_full_action_rate", "weak_full_action_phase"):
         weights = {**weights, "action_rate": WEIGHTS["action_rate"]}
+    if terrain_adaptive and terrain_rewards == "weak_full_action_phase":
+        weights = {**weights, "phase_joint_reference": WEIGHTS["phase_joint_reference"]}
     return {k: DT * weights[k] * terms[k] for k in TERMS}
 
 

@@ -93,6 +93,8 @@ def test_gen3_flat_weights_stay_full_and_rough_uses_weak_priors():
         assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_weights_full_clearance")[key] == pytest.approx(env.DT * rough.get(key, value))
         isolated = value if key == "action_rate" else rough.get(key, value)
         assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_full_action_rate")[key] == pytest.approx(env.DT * isolated)
+        phase_isolated = value if key in ("action_rate", "phase_joint_reference") else rough.get(key, value)
+        assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_full_action_phase")[key] == pytest.approx(env.DT * phase_isolated)
 
 
 def test_terrain_curriculum_cap_is_task_configurable(sim):
@@ -107,6 +109,9 @@ def test_terrain_curriculum_cap_is_task_configurable(sim):
     action_rate = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
                       terrain_rewards="weak_full_action_rate")
     assert action_rate.terrain_rewards == "weak_full_action_rate"
+    action_phase = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
+                       terrain_rewards="weak_full_action_phase")
+    assert action_phase.terrain_rewards == "weak_full_action_phase"
 
 
 def test_group_delays_preserve_command_phase_and_action_channels():
