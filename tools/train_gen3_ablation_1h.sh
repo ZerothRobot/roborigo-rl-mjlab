@@ -3,8 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RUN_DIR="${1:?usage: train_gen3_ablation_1h.sh RUN_DIR [SEED]}"
+RUN_DIR="${1:?usage: train_gen3_ablation_1h.sh RUN_DIR [SEED] [TERRAIN]}"
 SEED="${2:-0}"
+TERRAIN="${3:-1}"
+if [[ "$TERRAIN" != "0" && "$TERRAIN" != "1" ]]; then
+  echo "TERRAIN must be 0 (flat) or 1 (rough)" >&2
+  exit 2
+fi
 if [[ -e "$RUN_DIR/config.json" ]]; then
   echo "Refusing to mix a new run into an existing $RUN_DIR" >&2
   exit 2
@@ -23,7 +28,7 @@ exec .venv/bin/python -m roborigo_rl_jax.train \
   --nconmax 64 \
   --nccdmax 8 \
   --njmax 640 \
-  --terrain 1 \
+  --terrain "$TERRAIN" \
   --reset_floor 0.2 \
   --prob_shove 0.2 \
   --push 1 \
