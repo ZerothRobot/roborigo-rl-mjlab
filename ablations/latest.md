@@ -104,3 +104,12 @@ R01B 90 分钟与 12450 部署窗口的同定义未加权量：动作变化 `9.0
 - 新增 `terrain_rewards=weak_weights_full_clearance`：保留全部弱地形权重，仅使用全量抬脚定义。R02B/R04 隔离抬脚定义，R04/R03 在相同抬脚下比较其余弱/全量权重。
 - 初始化、DR、课程、优化器、seed、完整平地奖励、`amp_loco_w=0`、起身 AMP 和逐电机恢复功率约束不变。启动器为 `tools/train_gen3_terrain_r04_90m.sh`；启动前必须完成 38 项回归和实际 config diff。
 
+## R04 启动记录
+
+- 首轮回归捕获 `sim.py` 尚未接受新 profile 的配置问题，修正后核心 34 项与任务配置 4 项全部通过，共 38 项；shell 语法检查通过。R04 未在失败回归期间启动。
+- 实现、测试、启动器和协议提交为 `0c51dc9bfede91dae37253c7afed3ffadbd9f145`，补丁保存为 `ablations/r04-clearance-only.patch`，均已推送并同步训练主机。
+- R04 于 `2026-12-12T03:29:33+08:00` 启动，PID `248692`，run 为 `runs/r04-weak-weights-full-clearance-no-loco-amp-actor12450-seed0`；启动前无训练进程且 GPU 空闲。
+- 实际 config 与 R02B 补齐默认 `terrain_rewards=weak` 后逐键比较，除 `log_dir` 外只有 `terrain_rewards: weak → weak_weights_full_clearance`。源 averaged Actor SHA-256 仍为 `5bca974b…6894f`。
+- 启动 268 秒时已有 5 条有效日志；`it 250` 为 2,310,144 环境步，最近窗口起身 `45/45`，`nonfinite=0`、`nonfinite_env=0`、`overflow_ccd=0`、`diverged=0`、`wm_gated=0`、`gn_gated=0`，GPU 占用约 8984 MiB。该早期结果不构成抬脚定义的效果结论。
+- 下一次接续：`2026-12-12 05:10:00 +08:00`，复用现有任务；若仍在训练或收尾则顺延 15 分钟。12450 ONNX、Web 和部署包保持不变。
+
