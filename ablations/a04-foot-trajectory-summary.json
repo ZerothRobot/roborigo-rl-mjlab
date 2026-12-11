@@ -1,0 +1,122 @@
+{
+  "baseline": {
+    "forward_035": {
+      "frames": 500,
+      "swing_samples": 453,
+      "mid_swing_samples": 66,
+      "swing_peak_foot_h_cm_mean": 3.115724750301417,
+      "mid_swing_relative_clearance_cm": 3.2949353991584345,
+      "mid_swing_target_clearance_cm": 7.444850788724527,
+      "mid_swing_shortfall_cm": 4.149915389566094,
+      "mid_swing_below_target_fraction": 1.0,
+      "mid_swing_excess_cm": 0.0,
+      "mid_swing_tilt_deg_mean": 178.62921065638963,
+      "mid_swing_tilt_deg_max": 179.27153204482772,
+      "raw_per_step_mean": {
+        "foot_clearance": 0.1406552897024914,
+        "phase_joint_reference": 0.43293277255546037,
+        "swing_foot_orientation": 1.8088504209518432
+      },
+      "weighted_per_step_recomputed": {
+        "foot_clearance": -0.007032764485124569,
+        "phase_joint_reference": -0.005195193270665525,
+        "swing_foot_orientation": -0.05426551262855529
+      },
+      "weighted_per_step_logged": {
+        "foot_clearance": -0.0070327711291611195,
+        "phase_joint_reference": -0.00519519904628396,
+        "swing_foot_orientation": -0.05569349601864815
+      },
+      "max_abs_log_recompute_error": 0.0014279833900928546
+    },
+    "forward_08": {
+      "frames": 500,
+      "swing_samples": 453,
+      "mid_swing_samples": 66,
+      "swing_peak_foot_h_cm_mean": 3.2244753859498925,
+      "mid_swing_relative_clearance_cm": 3.405227399233616,
+      "mid_swing_target_clearance_cm": 7.444850788724527,
+      "mid_swing_shortfall_cm": 4.039623389490912,
+      "mid_swing_below_target_fraction": 1.0,
+      "mid_swing_excess_cm": 0.0,
+      "mid_swing_tilt_deg_mean": 177.12637422946884,
+      "mid_swing_tilt_deg_max": 179.46514267536546,
+      "raw_per_step_mean": {
+        "foot_clearance": 0.13555272936236343,
+        "phase_joint_reference": 1.2460440279842642,
+        "swing_foot_orientation": 1.7993164356946945
+      },
+      "weighted_per_step_recomputed": {
+        "foot_clearance": -0.006777636468118172,
+        "phase_joint_reference": -0.01495252833581117,
+        "swing_foot_orientation": -0.05397949307084083
+      },
+      "weighted_per_step_logged": {
+        "foot_clearance": -0.006777642294764519,
+        "phase_joint_reference": -0.014952539466321468,
+        "swing_foot_orientation": -0.055388614535331726
+      },
+      "max_abs_log_recompute_error": 0.0014091214644908964
+    }
+  },
+  "a04": {
+    "forward_035": {
+      "frames": 500,
+      "swing_samples": 453,
+      "mid_swing_samples": 66,
+      "swing_peak_foot_h_cm_mean": 3.1691122361842323,
+      "mid_swing_relative_clearance_cm": 3.3225571793137174,
+      "mid_swing_target_clearance_cm": 7.444850788724527,
+      "mid_swing_shortfall_cm": 4.122293609410811,
+      "mid_swing_below_target_fraction": 1.0,
+      "mid_swing_excess_cm": 0.0,
+      "mid_swing_tilt_deg_mean": 178.68096698643913,
+      "mid_swing_tilt_deg_max": 179.823061293386,
+      "raw_per_step_mean": {
+        "foot_clearance": 0.1471374127890744,
+        "phase_joint_reference": 0.4763822579847905,
+        "swing_foot_orientation": 1.808906840324402
+      },
+      "weighted_per_step_recomputed": {
+        "foot_clearance": -0.007356870639453721,
+        "phase_joint_reference": -0.005716587095817486,
+        "swing_foot_orientation": -0.05426720520973206
+      },
+      "weighted_per_step_logged": {
+        "foot_clearance": -0.007356877438724041,
+        "phase_joint_reference": -0.005716594867408276,
+        "swing_foot_orientation": -0.05569978430867195
+      },
+      "max_abs_log_recompute_error": 0.0014325790989398943
+    },
+    "forward_08": {
+      "frames": 500,
+      "swing_samples": 453,
+      "mid_swing_samples": 66,
+      "swing_peak_foot_h_cm_mean": 3.126032672384206,
+      "mid_swing_relative_clearance_cm": 3.259953438784137,
+      "mid_swing_target_clearance_cm": 7.444850788724527,
+      "mid_swing_shortfall_cm": 4.184897349940391,
+      "mid_swing_below_target_fraction": 1.0,
+      "mid_swing_excess_cm": 0.0,
+      "mid_swing_tilt_deg_mean": 177.12147389744516,
+      "mid_swing_tilt_deg_max": 179.14820213608894,
+      "raw_per_step_mean": {
+        "foot_clearance": 0.14833990359127983,
+        "phase_joint_reference": 1.3014906061588738,
+        "swing_foot_orientation": 1.7980295152664185
+      },
+      "weighted_per_step_recomputed": {
+        "foot_clearance": -0.007416995179563991,
+        "phase_joint_reference": -0.015617887273906486,
+        "swing_foot_orientation": -0.053940885457992555
+      },
+      "weighted_per_step_logged": {
+        "foot_clearance": -0.007417000830173492,
+        "phase_joint_reference": -0.015617896802723408,
+        "swing_foot_orientation": -0.05534803122282028
+      },
+      "max_abs_log_recompute_error": 0.0014071457648277275
+    }
+  }
+}
