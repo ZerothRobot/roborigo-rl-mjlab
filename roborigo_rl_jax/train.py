@@ -162,7 +162,7 @@ class Config:
     load_checkpoint: str = ""  # optional full-state .npz to resume from (same model/config shapes)
     init_actor: str = ""  # policy NPZ: averaged actor + frozen obs norm only; all learning state is fresh
     terrain_max_level: int = 5  # R01 explicitly restores the full ten-level course.
-    terrain_rewards: str = "weak"  # weak: R01/R02 priors; full: 12450 terrain weights and clearance semantics
+    terrain_rewards: str = "weak"  # weak/full; weak_weights_full_clearance isolates clearance under weak weights
     jax_cache: str = "~/.cache/roborigo-rl-jax/jax"
     xla_flags: str = "--xla_gpu_enable_triton_gemm=false"
 

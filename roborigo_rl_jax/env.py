@@ -518,6 +518,8 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     the flat-ground half-sine target. ``terrain_rewards=weak`` uses the R01/R02
     velocity-weighted shortfall and leaves excess clearance free; ``full``
     restores the 12450 normalized half-sine shortfall and full Gen3 weights.
+    ``weak_weights_full_clearance`` isolates the normalized half-sine shortfall
+    while retaining the weak R01/R02 terrain weights.
     target is the effective delayed joint target. Real and imagined rollouts both
     use the nominal actuator model for the same recovery-only per-joint power
     violation; current DR keeps those actuator parameters fixed and replay stores
@@ -565,7 +567,7 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
         clearance = flat_clearance
     elif terrain_rewards == "weak":
         clearance = weak_rough_clearance
-    elif terrain_rewards == "full":
+    elif terrain_rewards in ("full", "weak_weights_full_clearance"):
         clearance = full_rough_clearance
     else:
         raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
@@ -662,9 +664,10 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
 
 def weighted(terms, terrain_adaptive=False, terrain_rewards="weak"):
     """Apply one fixed reward-weight set per rollout; recovery gating is in `terms`."""
-    if terrain_rewards not in ("weak", "full"):
+    if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance"):
         raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
-    weights = {**WEIGHTS, **ROUGH_WEIGHTS} if terrain_adaptive and terrain_rewards == "weak" else WEIGHTS
+    weak_weights = terrain_rewards in ("weak", "weak_weights_full_clearance")
+    weights = {**WEIGHTS, **ROUGH_WEIGHTS} if terrain_adaptive and weak_weights else WEIGHTS
     return {k: DT * weights[k] * terms[k] for k in TERMS}
 
 

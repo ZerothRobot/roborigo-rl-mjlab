@@ -233,7 +233,16 @@ def test_rewards_and_amp_frame_shapes():
     full_above = terms(move_cmd, obstacle_kin._replace(foot_h=jnp.tile(jnp.asarray([.20, .08]), (N, 1))),
                        phase, ctarget=obstacle_target, terrain=True, profile="full")
     np.testing.assert_allclose(np.asarray(full_above["foot_clearance"]), 0., atol=1e-7)
+    split = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
+                  profile="weak_weights_full_clearance")
+    np.testing.assert_allclose(np.asarray(split["foot_clearance"]), np.asarray(full["foot_clearance"]), rtol=1e-6)
+    split_above = terms(move_cmd, obstacle_kin._replace(foot_h=jnp.tile(jnp.asarray([.20, .08]), (N, 1))),
+                        phase, ctarget=obstacle_target, terrain=True, profile="weak_weights_full_clearance")
+    np.testing.assert_allclose(np.asarray(split_above["foot_clearance"]), 0., atol=1e-7)
     rough_weighted = env.weighted(rough, terrain_adaptive=True)
+    split_weighted = env.weighted(split, terrain_adaptive=True, terrain_rewards="weak_weights_full_clearance")
+    np.testing.assert_allclose(np.asarray(split_weighted["foot_clearance"]),
+                               env.DT * -.25 * split["foot_clearance"], rtol=1e-6)
     np.testing.assert_allclose(np.asarray(rough_weighted["foot_clearance"]),
                                env.DT * -.25 * rough["foot_clearance"], rtol=1e-6)
     assert env.WEIGHTS["feet_air_time"] == 1.0
