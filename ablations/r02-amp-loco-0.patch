@@ -1,0 +1,34 @@
+--- a/tools/train_gen3_terrain_r01_90m.sh
++++ b/tools/train_gen3_terrain_r02_90m.sh
+@@ -1,9 +1,9 @@
+ #!/usr/bin/env bash
+-# R01: 12450 averaged-Actor initialization + weak rough priors + locomotion AMP.
++# R02: R01B with only locomotion AMP disabled; get-up AMP remains unchanged.
+ set -euo pipefail
+ cd "$(dirname "$0")/.."
+ 
+-RUN_DIR="${1:?usage: train_gen3_terrain_r01_90m.sh RUN_DIR [SEED] [INIT_ACTOR_NPZ]}"
++RUN_DIR="${1:?usage: train_gen3_terrain_r02_90m.sh RUN_DIR [SEED] [INIT_ACTOR_NPZ]}"
+ SEED="${2:-0}"
+ INIT_ACTOR="${3:-runs/gen3-dr-aligned-reset040-seed0-3h/ckpt/0011.npz}"
+ if [[ -e "$RUN_DIR/config.json" ]]; then
+@@ -17,8 +17,8 @@
+ mkdir -p "$RUN_DIR" .tmp
+ export TMPDIR="$PWD/.tmp"
+ 
+-# Actor-only initialization: replay, optimizers, WM, critic, AMP and curriculum
+-# are fresh. Flat rewards remain full Gen3; env.py selects weak rough weights.
++# Actor-only initialization and every R01B setting are preserved. The sole
++# experimental change is amp_loco_w 1.0 -> 0.0. Flat rewards remain full Gen3.
+ exec .venv/bin/python -m roborigo_rl_jax.train \
+   --log_dir "$RUN_DIR" \
+   --seed "$SEED" \
+@@ -56,7 +56,7 @@
+   --ppo_frac 0.1 \
+   --ppo_len 8 \
+   --amp_lerp 0 \
+-  --amp_loco_w 1.0 \
++  --amp_loco_w 0.0 \
+   --amp_w 0.5 \
+   --amp_getup 1 \
+   --amp_getup_full 1 \
