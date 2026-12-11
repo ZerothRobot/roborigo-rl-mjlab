@@ -40,6 +40,7 @@ def main():
               False, 123, 0.0, 0.0, False, nccdmax=cfg.get("nccdmax", 0))  # fmt: skip
     pi, norm, ode = load(a.ckpt, a.which)
     step = jax.jit(sim.step)
+    view_at = jax.jit(lambda qpos, qvel: sim.view_state(unflatten(qpos, qvel)))
 
     @jax.jit
     def act(obs, a_ode):
@@ -104,8 +105,13 @@ def main():
                 s = s._replace(obs=s.obs.at[:, -(env.OBS_DIM // env.HIST):].set(clean))
             jax.block_until_ready(s.data.qpos)
             if k < a.trace:
+                view = view_at(s.data.qpos, s.data.qvel)
+                phase_now = env.gait_state(s.t, s.c_obs, ~s.was_up)[0]
                 rec.append({"qpos": np.asarray(s.data.qpos[0]), "qvel": np.asarray(s.data.qvel[0]),
-                            "action": np.asarray(a_step[0]), "obs": np.asarray(s.obs[0])})
+                            "action": np.asarray(a_step[0]), "obs": np.asarray(s.obs[0]),
+                            "foot_h": np.asarray(view.kin.foot_h[0]), "foot_up_z": np.asarray(view.kin.foot_up[0, :, 2]),
+                            "phase": np.asarray(phase_now[0]), "swing_target": np.asarray(view.swing_target[0]),
+                            "contact": np.asarray(tr.contact[0]), "weighted_parts": np.asarray(tr.parts[0])})
             S1 = unflatten(s.data.qpos, s.data.qvel)
             height = np.asarray(S1[0][:, 2])
             tilt = np.asarray(1 - 2 * (S1[0][:, 4] ** 2 + S1[0][:, 5] ** 2))
