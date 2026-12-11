@@ -57,6 +57,7 @@ RATED_EFFORT = np.array([7.0 if _group(n) == "leg" else 3.75 for n in DOF], np.f
 RPM = 2 * math.pi / 60
 PEAK_SPEED = np.full(J, 100.0 * RPM, np.float32)
 RATED_SPEED = np.full(J, 120.0 * RPM, np.float32)
+RATED_POWER = RATED_EFFORT * RATED_SPEED  # output-side continuous mechanical power: 88 W / 47 W per joint
 NO_LOAD_SPEED = np.array([(170.0 if _group(n) == "leg" else 210.0) * RPM for n in DOF], np.float32)
 VELOCITY_LIMIT = np.array([min(12.0 if "ankle" in n else float("inf"), float(RATED_SPEED[i])) for i, n in enumerate(DOF)], np.float32)
 X1, X2 = PEAK_SPEED, NO_LOAD_SPEED
@@ -446,9 +447,21 @@ WEIGHTS = {
     # Append deployment corrections so all previous reward-part indices remain
     # stable in old logs/checkpoints.  They do not change the actor observation.
     "feet_adduction": -2.0, "thigh_adduction": -.5,
+    # Recovery-only per-joint power-limit violation; normal locomotion pays zero.
+    "getup_energy": -.05,
 }
-# Full Gen3 weights are used on rough terrain as well. Only the clearance target
-# adapts to obstacle geometry; no reward group is weakened or disabled by terrain.
+# cd846cb-style rough-terrain priors: flat keeps the full Gen3 objective, while
+# obstacles may require early/late contacts, torso motion and non-nominal knees.
+ROUGH_WEIGHTS = {
+    "action_rate": -.01,
+    "body_ang_vel": 0.0,
+    "body_pitch_roll_ang_vel": 0.0,
+    "foot_gait": .25,
+    "foot_clearance": -.25,
+    "feet_air_time": .20,
+    "phase_joint_reference": -.06,
+    "swing_foot_orientation": 0.0,
+}
 WRIST_IDX = tuple(i for i, n in enumerate(DOF) if "wrist" in n)
 TERMS = tuple(WEIGHTS)
 TRACK_LIN_STD = .35
@@ -495,7 +508,7 @@ class Kin(NamedTuple):
 
 def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, contact, collisions, q_soft,
                  clearance_target=FOOT_CLEARANCE, footstep: FootstepState | None = None, phase=None,
-                 foot_force=None, terrain_adaptive=False):
+                 foot_force=None, terrain_adaptive=False, target=None):
     """Student-Gen3 v5 reward semantics, with recovery terms gated separately.
 
     phase is the scheduled (left,right) phase in [0,1), not contact-derived swing.
@@ -503,6 +516,10 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     zero because its contact model has no force channel. Other terms share logic.
     terrain_adaptive consumes the course's per-foot obstacle clearance instead of
     the flat-ground half-sine target. Excess clearance is intentionally free.
+    target is the effective delayed joint target. Real and imagined rollouts both
+    use the nominal actuator model for the same recovery-only per-joint power
+    violation; current DR keeps those actuator parameters fixed and replay stores
+    no full per-world actuator tuple. Each motor has its own rated-power soft cap.
     """
     _, R1, v1, w1, q1, qd1 = S1
     rec = recovering.astype(jnp.float32)
@@ -534,12 +551,10 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     swing_target = jnp.asarray(clearance_target, jnp.float32)
     if swing_target.ndim == kin.foot_h.ndim - 1:
         swing_target = swing_target[..., None]
-    # Terrain keeps Gen3's half-sine timing and normalized error. The fixed
-    # per-foot base avoids division by zero at phase boundaries; only shortfall
-    # is penalized, so extra clearance over an obstacle remains free.
-    base_target = jnp.maximum(swing_target, FOOT_CLEARANCE)
-    rough_des = jnp.min(kin.foot_h, axis=-1, keepdims=True) + base_target * jnp.sin(jnp.pi * swing_progress)
-    rough_clearance = jnp.sum(jnp.square(jnp.clip((rough_des - kin.foot_h) / base_target, min=0.0)) * swing, -1)
+    # Terrain uses cd846cb's one-sided, velocity-weighted obstacle shortfall.
+    # Extra clearance is free; the flat half-sine objective remains unchanged.
+    rough_clearance = (jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
+                               * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up)
     clearance = rough_clearance if terrain_adaptive else flat_clearance
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * (contact > .5), -1) * moving_up
     if footstep is None:
@@ -596,6 +611,15 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     thigh_inward = (jnp.clip(-THIGH_ADDUCT_LIMIT - q1[:, 1], 0.0, None)
                     + jnp.clip(q1[:, 7] - THIGH_ADDUCT_LIMIT, 0.0, None))
     thigh_adduction = jnp.square(thigh_inward / .08) * currently_up
+    if target is None:
+        getup_energy = jnp.zeros_like(rec)
+    else:
+        # Penalize each motor's excursion above its own continuous mechanical
+        # power rating. Summing dimensionless violations does not dilute a single
+        # joint's peak with the other joints' power, unlike a total-power penalty.
+        tau = actuator_torque(S0[4], S0[5], jnp.asarray(target, jnp.float32))
+        power_ratio = jnp.abs(tau * S0[5]) / jnp.asarray(RATED_POWER, jnp.float32)
+        getup_energy = rec * jnp.sum(jax.nn.relu(power_ratio - 1.0), axis=-1)
     # Student v5 arm reference: speed-dependent cosine target in joint space.
     # It is disabled in stage 1 because v5 resumed from a stable walker whereas
     # this run starts from scratch; the formula is retained for stage 2.
@@ -619,11 +643,14 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
         "rise": rec * (2.0 * low + 2.0 * tilt),
         "self_collision": collisions, "termination": terminated,
         "feet_adduction": feet_adduction, "thigh_adduction": thigh_adduction,
+        "getup_energy": getup_energy,
     }
 
 
 def weighted(terms, terrain_adaptive=False):
-    return {k: DT * WEIGHTS[k] * terms[k] for k in TERMS}
+    """Apply one fixed reward-weight set per rollout; recovery gating is in `terms`."""
+    weights = {**WEIGHTS, **ROUGH_WEIGHTS} if terrain_adaptive else WEIGHTS
+    return {k: DT * weights[k] * terms[k] for k in TERMS}
 
 
 # ------------------------------------------------------------------ domain randomization (at start-up, once per env)

@@ -286,3 +286,39 @@ def test_full_checkpoint_expands_only_privileged_inputs(tmp_path):
     np.testing.assert_array_equal(np.asarray(got["critic"]["net"][0]["w"])[:2], np.asarray(old["critic"]["net"][0]["w"]))
     assert np.all(np.asarray(got["critic"]["net"][0]["w"])[2:] == 0)
     assert np.all(np.asarray(got["critic"]["norm"]["var"]) == 1)
+
+
+def test_actor_only_init_restores_average_and_freezes_obs_norm(tmp_path):
+    from roborigo_rl_jax.train import load_actor
+
+    pi = nets.pi_init(jax.random.PRNGKey(30), env.OBS_DIM, env.J)
+    avg = jax.tree.map(lambda x: x + 1.0, pi)
+    carry = {
+        "pi": pi,
+        "avg": avg,
+        "obs_norm": nets.rn_init(env.OBS_DIM),
+        "wm": {"fresh": jnp.asarray(7.0)},
+        "opt_pi": {"fresh": jnp.asarray(8.0)},
+    }
+    path = tmp_path / "source.npz"
+    flat = {
+        "obs_norm/mean": np.linspace(-1, 1, env.OBS_DIM, dtype=np.float32),
+        "obs_norm/var": np.full(env.OBS_DIM, 2.0, np.float32),
+        "ode/dmax": np.float32(3.24),
+        "ode/amax": np.float32(20.0),
+    }
+    for name, tree in (("avg", avg), ("live", pi)):
+        for i, layer in enumerate(tree):
+            for key, value in layer.items():
+                flat[f"{name}/{i}/{key}"] = np.asarray(value)
+    np.savez(path, **flat)
+    got = load_actor(carry, str(path), (3.24, 20.0))
+    for actual, expected in zip(got["pi"], avg):
+        for key in expected:
+            np.testing.assert_array_equal(np.asarray(actual[key]), np.asarray(expected[key]))
+    np.testing.assert_array_equal(np.asarray(got["obs_norm"]["mean"]), flat["obs_norm/mean"])
+    np.testing.assert_array_equal(np.asarray(got["obs_norm"]["var"]), flat["obs_norm/var"])
+    assert float(got["obs_norm"]["count"]) == pytest.approx(2e8)
+    assert float(got["wm"]["fresh"]) == 7.0 and float(got["opt_pi"]["fresh"]) == 8.0
+    with pytest.raises(ValueError, match="does not match"):
+        load_actor(carry, str(path), (1.0, 20.0))

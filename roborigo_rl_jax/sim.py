@@ -26,7 +26,7 @@ from mujoco import mjx
 from . import amp, env, resets
 from .kin import Kinematics
 from .rot import axis_angle_to_mat, mm3, mv3, quat_to_mat, tr3
-from .terrain import BASE_GRID, FOOT_CENTER, FOOT_GRID, MAX_TERRAIN_LEVEL, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
+from .terrain import BASE_GRID, FOOT_CENTER, FOOT_GRID, TERRAIN_FEATURE_DIM, TERRAIN_TYPES, TerrainCourse, clearance_target
 
 XML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "roborigo", "roborigo.xml")
 wp.config.log_level = wp.LOG_WARNING
@@ -259,13 +259,15 @@ def load_bank(directory: str):
 class Sim:
     def __init__(self, num_envs: int = 4096, nconmax: int = NCONMAX, njmax: int = NJMAX, walk_dir: str = WALK_DIR,
                  floor_dir: str = FLOOR_DIR, random_start: bool = True, seed: int = 0, reset_floor: float = 0.2,
-                 prob_shove: float = 0.0, push: bool = True, physics: bool = True, nccdmax: int = 0, terrain: bool = False):  # fmt: skip
+                 prob_shove: float = 0.0, push: bool = True, physics: bool = True, nccdmax: int = 0, terrain: bool = False,
+                 terrain_max_level: int = 5):  # fmt: skip
         """physics=False: everything but MuJoCo Warp's model and data (no GPU): the scene, kinematics, reset banks and `_fresh`, for
         checks on the CPU. nccdmax is a per-world CCD budget; zero preserves the original naccdmax=naconmax allocation."""
         self.N, self.random_start, self.seed = num_envs, random_start, seed
         self.naconmax, self.naccdmax = contact_budget(num_envs, nconmax, nccdmax)
         self.reset_floor, self.prob_shove, self.push = reset_floor, prob_shove, push
         self.course = TerrainCourse() if terrain else None
+        self.terrain_max_level = min(terrain_max_level, self.course.origins.shape[0] - 1) if self.course is not None else 0
         self.terrain_dim = TERRAIN_FEATURE_DIM if self.course is not None else 0
         self.m = m = build_scene(course=self.course)
         self.terrain_specs = self.course.geoms if self.course is not None else []
@@ -437,7 +439,7 @@ class Sim:
         """Set course rows for evaluation/initialization; episodes then advance independently."""
         if self.course is None:
             return s
-        levels = jnp.broadcast_to(jnp.clip(jnp.asarray(level, jnp.int32), 0, MAX_TERRAIN_LEVEL), (self.N,))
+        levels = jnp.broadcast_to(jnp.clip(jnp.asarray(level, jnp.int32), 0, self.terrain_max_level), (self.N,))
         types = jnp.arange(self.N, dtype=jnp.int32) % len(TERRAIN_TYPES)
         origins = jnp.asarray(self.course.origins)[levels, types]
         return s._replace(terrain_origin=origins, terrain_level=levels, terrain_type=types)
@@ -632,8 +634,8 @@ class Sim:
         phase, _, _ = env.gait_state(t, s.c_obs, ~was_up1)
         terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, q_soft,
                                  clearance_target=v.swing_target, footstep=s.footstep, phase=phase, foot_force=foot_force,
-                                 terrain_adaptive=self.course is not None)
-        parts = env.weighted(terms)
+                                 terrain_adaptive=self.course is not None, target=effective_target)
+        parts = env.weighted(terms, self.course is not None)
         parts = jnp.where(diverged[:, None], 0.0, jnp.stack([parts[k] for k in env.TERMS], -1))
         reward = parts.sum(-1)
         done = terminated | timeout
@@ -650,7 +652,7 @@ class Sim:
             commanded = jnp.where(s.cmd.is_standing[:, None], 0.0, s.cmd.vel[:, :2])
             required = jnp.linalg.norm(commanded, axis=-1) * env.EPISODE_S * .5
             move_down = done & ~move_up & (distance < required)
-            level_after = jnp.clip(s.terrain_level + move_up.astype(jnp.int32) - move_down.astype(jnp.int32), 0, MAX_TERRAIN_LEVEL)
+            level_after = jnp.clip(s.terrain_level + move_up.astype(jnp.int32) - move_down.astype(jnp.int32), 0, self.terrain_max_level)
         promoted = done & (level_after > s.terrain_level)
         demoted = done & (level_after < s.terrain_level)
         episode_seconds = jnp.where(edge_success, jnp.maximum(t, 1) * env.DT, env.EPISODE_S)
