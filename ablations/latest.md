@@ -162,4 +162,8 @@ R01B 90 分钟与 12450 部署窗口的同定义未加权量：动作变化 `9.0
 - 新增 `terrain_rewards=weak_full_action_phase`，仅覆盖地形 action_rate 与 phase_joint_reference；R05/R06 隔离相位权重。平地奖励不变。
 - 假设是检验相位约束能否缩小 R05 相对 R03/12450 的相位与角速度跟踪差距，同时明确地形、跌倒、起身和平滑性代价；不预设更强相位约束整体更优。
 - 启动器：`tools/train_gen3_terrain_r06_90m.sh`；启动前必须完成 38 项回归、shell 语法检查和实际 config diff。12450 ONNX、Web 和部署包继续保持不变。
+- R06 已于 `2026-12-12T07:25:00+08:00` 启动，PID `256522`，code commit `78e1e9ce7bf90a490293c62564ebf766bbf5d22c`。34 项核心回归和 4 项任务配置回归全部通过，共 38 项，`bash -n` 通过。
+- 实际 config 与 R05 除 `log_dir` 外仅 `terrain_rewards: weak_full_action_rate → weak_full_action_phase`；弱抬脚、全量 action_rate 和其余弱权重保持不变。
+- 首轮有效日志 `it 250`：2,310,144 环境步，起身 `45/45`，`nonfinite/nonfinite_env/overflow_ccd/diverged/wm_gated/gn_gated` 均为 0，GPU 约 8982 MiB。该结果只证明干净启动，不构成相位权重效果结论。
+- 下一次接续：`2026-12-12 09:10:00 +08:00`，复用现有任务；若仍在训练或收尾则顺延 15 分钟。
 
