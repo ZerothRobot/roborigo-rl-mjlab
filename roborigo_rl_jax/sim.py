@@ -260,13 +260,16 @@ class Sim:
     def __init__(self, num_envs: int = 4096, nconmax: int = NCONMAX, njmax: int = NJMAX, walk_dir: str = WALK_DIR,
                  floor_dir: str = FLOOR_DIR, random_start: bool = True, seed: int = 0, reset_floor: float = 0.2,
                  prob_shove: float = 0.0, push: bool = True, physics: bool = True, nccdmax: int = 0, terrain: bool = False,
-                 terrain_max_level: int = 5):  # fmt: skip
+                 terrain_max_level: int = 5, terrain_rewards: str = "weak"):  # fmt: skip
         """physics=False: everything but MuJoCo Warp's model and data (no GPU): the scene, kinematics, reset banks and `_fresh`, for
         checks on the CPU. nccdmax is a per-world CCD budget; zero preserves the original naccdmax=naconmax allocation."""
         self.N, self.random_start, self.seed = num_envs, random_start, seed
         self.naconmax, self.naccdmax = contact_budget(num_envs, nconmax, nccdmax)
         self.reset_floor, self.prob_shove, self.push = reset_floor, prob_shove, push
         self.course = TerrainCourse() if terrain else None
+        if terrain_rewards not in ("weak", "full"):
+            raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
+        self.terrain_rewards = terrain_rewards
         self.terrain_max_level = min(terrain_max_level, self.course.origins.shape[0] - 1) if self.course is not None else 0
         self.terrain_dim = TERRAIN_FEATURE_DIM if self.course is not None else 0
         self.m = m = build_scene(course=self.course)
@@ -634,8 +637,8 @@ class Sim:
         phase, _, _ = env.gait_state(t, s.c_obs, ~was_up1)
         terms = env.reward_terms(S0, S1, v.kin, a, s.a_last, s.c_obs, ~was_up1, terminated.astype(jnp.float32), contact, hits, q_soft,
                                  clearance_target=v.swing_target, footstep=s.footstep, phase=phase, foot_force=foot_force,
-                                 terrain_adaptive=self.course is not None, target=effective_target)
-        parts = env.weighted(terms, self.course is not None)
+                                 terrain_adaptive=self.course is not None, target=effective_target, terrain_rewards=self.terrain_rewards)
+        parts = env.weighted(terms, self.course is not None, self.terrain_rewards)
         parts = jnp.where(diverged[:, None], 0.0, jnp.stack([parts[k] for k in env.TERMS], -1))
         reward = parts.sum(-1)
         done = terminated | timeout

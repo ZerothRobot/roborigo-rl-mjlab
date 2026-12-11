@@ -171,10 +171,10 @@ def test_rewards_and_amp_frame_shapes():
     contact = jnp.ones((N, 2))
     q_soft = jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3)
 
-    def terms(c, k=kin, ph=phase0, ct=contact, fs=None, force=None, state=S, ctarget=env.FOOT_CLEARANCE, terrain=False):
+    def terms(c, k=kin, ph=phase0, ct=contact, fs=None, force=None, state=S, ctarget=env.FOOT_CLEARANCE, terrain=False, profile="weak"):
         return env.reward_terms(S, state, k, zeros_a, zeros_a, c, jnp.zeros(N, bool), jnp.zeros(N), ct,
                                 jnp.zeros(N), q_soft, clearance_target=ctarget, footstep=fs, phase=ph, foot_force=force,
-                                terrain_adaptive=terrain)
+                                terrain_adaptive=terrain, terrain_rewards=profile)
 
     assert set(terms(cmd)) == set(env.TERMS)
     assert all(v.shape == (N,) and bool(jnp.isfinite(v).all()) for v in terms(cmd).values())
@@ -221,6 +221,18 @@ def test_rewards_and_amp_frame_shapes():
     above = terms(move_cmd, obstacle_kin._replace(foot_h=jnp.tile(jnp.asarray([.20, .08]), (N, 1))),
                   phase, ctarget=obstacle_target, terrain=True)
     np.testing.assert_allclose(np.asarray(above["foot_clearance"]), 0., atol=1e-7)
+    # The full profile restores the 12450 obstacle-aware half-sine error rather
+    # than the weak profile's unnormalized velocity-weighted shortfall.
+    full = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True, profile="full")
+    base_target = jnp.maximum(obstacle_target, env.FOOT_CLEARANCE)
+    swing_progress = jnp.clip((phase - env.GAIT_STANCE) / (1.0 - env.GAIT_STANCE), 0.0, 1.0)
+    swing = (phase >= env.GAIT_STANCE).astype(jnp.float32)
+    rough_des = jnp.min(obstacle_kin.foot_h, axis=-1, keepdims=True) + base_target * jnp.sin(jnp.pi * swing_progress)
+    expected_full = jnp.sum(jnp.square(jnp.clip((rough_des - obstacle_kin.foot_h) / base_target, min=0.0)) * swing, -1)
+    np.testing.assert_allclose(np.asarray(full["foot_clearance"]), np.asarray(expected_full), rtol=1e-6)
+    full_above = terms(move_cmd, obstacle_kin._replace(foot_h=jnp.tile(jnp.asarray([.20, .08]), (N, 1))),
+                       phase, ctarget=obstacle_target, terrain=True, profile="full")
+    np.testing.assert_allclose(np.asarray(full_above["foot_clearance"]), 0., atol=1e-7)
     rough_weighted = env.weighted(rough, terrain_adaptive=True)
     np.testing.assert_allclose(np.asarray(rough_weighted["foot_clearance"]),
                                env.DT * -.25 * rough["foot_clearance"], rtol=1e-6)

@@ -508,14 +508,16 @@ class Kin(NamedTuple):
 
 def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, contact, collisions, q_soft,
                  clearance_target=FOOT_CLEARANCE, footstep: FootstepState | None = None, phase=None,
-                 foot_force=None, terrain_adaptive=False, target=None):
+                 foot_force=None, terrain_adaptive=False, target=None, terrain_rewards="weak"):
     """Student-Gen3 v5 reward semantics, with recovery terms gated separately.
 
     phase is the scheduled (left,right) phase in [0,1), not contact-derived swing.
     foot_force is the real net contact-force magnitude per foot; imagination passes
     zero because its contact model has no force channel. Other terms share logic.
     terrain_adaptive consumes the course's per-foot obstacle clearance instead of
-    the flat-ground half-sine target. Excess clearance is intentionally free.
+    the flat-ground half-sine target. ``terrain_rewards=weak`` uses the R01/R02
+    velocity-weighted shortfall and leaves excess clearance free; ``full``
+    restores the 12450 normalized half-sine shortfall and full Gen3 weights.
     target is the effective delayed joint target. Real and imagined rollouts both
     use the nominal actuator model for the same recovery-only per-joint power
     violation; current DR keeps those actuator parameters fixed and replay stores
@@ -551,11 +553,22 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     swing_target = jnp.asarray(clearance_target, jnp.float32)
     if swing_target.ndim == kin.foot_h.ndim - 1:
         swing_target = swing_target[..., None]
-    # Terrain uses cd846cb's one-sided, velocity-weighted obstacle shortfall.
-    # Extra clearance is free; the flat half-sine objective remains unchanged.
-    rough_clearance = (jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
-                               * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up)
-    clearance = rough_clearance if terrain_adaptive else flat_clearance
+    # R01/R02 weak profile: cd846cb's one-sided, velocity-weighted shortfall.
+    weak_rough_clearance = (jnp.sum(jnp.clip(swing_target - kin.foot_h, min=0)
+                                    * jnp.linalg.norm(kin.foot_v[..., :2], axis=-1), -1) * moving_up)
+    # 12450 full profile: obstacle-aware half-sine timing and normalized error.
+    # Only clearance below the target is penalized; excess clearance remains free.
+    base_target = jnp.maximum(swing_target, FOOT_CLEARANCE)
+    rough_des = jnp.min(kin.foot_h, axis=-1, keepdims=True) + base_target * jnp.sin(jnp.pi * swing_progress)
+    full_rough_clearance = jnp.sum(jnp.square(jnp.clip((rough_des - kin.foot_h) / base_target, min=0.0)) * swing, -1)
+    if not terrain_adaptive:
+        clearance = flat_clearance
+    elif terrain_rewards == "weak":
+        clearance = weak_rough_clearance
+    elif terrain_rewards == "full":
+        clearance = full_rough_clearance
+    else:
+        raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
     slip = jnp.sum(jnp.sum(jnp.square(kin.foot_v[..., :2]), -1) * (contact > .5), -1) * moving_up
     if footstep is None:
         first_contact = jnp.zeros_like(contact)
@@ -647,9 +660,11 @@ def reward_terms(S0, S1, kin: Kin, a, a_prev, cmd, recovering, terminated, conta
     }
 
 
-def weighted(terms, terrain_adaptive=False):
+def weighted(terms, terrain_adaptive=False, terrain_rewards="weak"):
     """Apply one fixed reward-weight set per rollout; recovery gating is in `terms`."""
-    weights = {**WEIGHTS, **ROUGH_WEIGHTS} if terrain_adaptive else WEIGHTS
+    if terrain_rewards not in ("weak", "full"):
+        raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
+    weights = {**WEIGHTS, **ROUGH_WEIGHTS} if terrain_adaptive and terrain_rewards == "weak" else WEIGHTS
     return {k: DT * weights[k] * terms[k] for k in TERMS}
 
 

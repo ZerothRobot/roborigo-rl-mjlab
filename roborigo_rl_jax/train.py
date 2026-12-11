@@ -162,6 +162,7 @@ class Config:
     load_checkpoint: str = ""  # optional full-state .npz to resume from (same model/config shapes)
     init_actor: str = ""  # policy NPZ: averaged actor + frozen obs norm only; all learning state is fresh
     terrain_max_level: int = 5  # R01 explicitly restores the full ten-level course.
+    terrain_rewards: str = "weak"  # weak: R01/R02 priors; full: 12450 terrain weights and clearance semantics
     jax_cache: str = "~/.cache/roborigo-rl-jax/jax"
     xla_flags: str = "--xla_gpu_enable_triton_gemm=false"
 
@@ -170,7 +171,7 @@ class RoboRigoRL:
     def __init__(self, cfg: Config):
         self.cfg = c = cfg
         set_jax(c.jax_cache)
-        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push), nccdmax=c.nccdmax, terrain=bool(c.terrain), terrain_max_level=c.terrain_max_level)
+        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push), nccdmax=c.nccdmax, terrain=bool(c.terrain), terrain_max_level=c.terrain_max_level, terrain_rewards=c.terrain_rewards)
         self.J = self.JS = env.J  # joints (actions, targets) and the world model's q, qd
         self.ode = bool(c.ode)
         self.ode_dmax = c.ode_dmax if c.ode_dmax > 0 else None
@@ -421,8 +422,8 @@ class RoboRigoRL:
             phase, _, _ = env.gait_state(t1, c_obs, recovering)
             terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, contact1, zeros, sim.q_soft,
                                      clearance_target=v1.swing_target, footstep=footstep, phase=phase,
-                                     terrain_adaptive=sim.course is not None, target=effective_target)
-            r = sum(env.weighted(terms, sim.course is not None).values())
+                                     terrain_adaptive=sim.course is not None, target=effective_target, terrain_rewards=sim.terrain_rewards)
+            r = sum(env.weighted(terms, sim.course is not None, sim.terrain_rewards).values())
             if use_amp:  # the gates of the two styles at this step: the locomotion one while up, the get-up one while not yet up
                 frame1 = amp.frame(S1, sim.key_positions(S1[0], S1[1], S1[4]))
                 moving = (jnp.linalg.norm(c_obs[:, :2], axis=-1) + jnp.abs(c_obs[:, 2]) > 0.05).astype(jnp.float32)
