@@ -63,8 +63,9 @@ X1, X2 = PEAK_SPEED, NO_LOAD_SPEED
 Y1, Y2 = EFFORT.copy(), EFFORT.copy()
 VA = 0.01  # rad/s at which the static friction is fully active
 
-# v5arm-compatible domain randomization. Only torso mass/inertia is scaled; all actuator and shaft parameters stay nominal.
-TORSO_MASS_SCALE = (0.60, 1.30)
+# v5arm-compatible domain randomization. The torso range is deliberately narrowed
+# to 0.8..1.2 by the current task; all other DR ranges follow v5arm_s42.
+TORSO_MASS_SCALE = (0.80, 1.20)
 DYNAMICS_CONTEXT_DIM = 12  # foot mu, torso CoM xyz, torso mass (twice), then six constant unit scales
 
 _DEFAULT = {"left_thigh_pitch": -0.10, "left_thigh_roll": -0.02, "left_knee": 0.30, "left_ankle_pitch": -0.20,
@@ -282,15 +283,20 @@ def obs_frame(S, a_last, cmd, key=None, phase_obs=None, gyro=None, q_bias=None):
 
 
 def sample_delay(key, n):
-    """Independent 0/1/2-step Actor delays for gyro, gravity, joint position and joint velocity."""
+    """Candidate 0/1/2-step Actor lags for gyro, gravity, joint position and joint velocity."""
     return jax.random.randint(key, (n, len(DELAY_SLICES)), 0, 3).astype(jnp.int32)
 
 
-def update_delay(key, delay, t, active=True):
-    """v5arm schedule: every 50 control steps, 80% chance to retain each environment/group's delay."""
+def sample_delay_phase(key, n):
+    """Independent phase offset of each environment and sensor-group DelayBuffer."""
+    return jax.random.randint(key, (n, len(DELAY_SLICES)), 0, DELAY_UPDATE_PERIOD).astype(jnp.int32)
+
+
+def update_delay(key, delay, phase, t, active=True):
+    """Match DelayBuffer: reset lag is zero; refresh at (step + random phase) % 50 == 0, holding with probability 0.8."""
     k_hold, k_new = jax.random.split(key)
     active = jnp.broadcast_to(jnp.asarray(active, bool), (delay.shape[0],))
-    update = active[:, None] & ((t % DELAY_UPDATE_PERIOD) == 0)[:, None]
+    update = active[:, None] & (((t[:, None] + phase) % DELAY_UPDATE_PERIOD) == 0)
     update &= jax.random.uniform(k_hold, delay.shape) >= DELAY_HOLD_PROB
     new = jax.random.randint(k_new, delay.shape, 0, 3).astype(jnp.int32)
     return jnp.where(update, new, delay)
@@ -322,14 +328,66 @@ def push_frame(hist, frame, fresh=None):
 
 
 def action_with_delay(action, previous, delay, previous2=None):
-    """Fractional action delay: `delay` is in policy steps (0..2) and the executed request interpolates linearly between the
-    current, one-step-old and two-step-old actions, so 10 ms and 30 ms are real states rather than snapped choices."""
+    """Fractional delay in policy steps (0..2), interpolating current, previous and second-previous requests."""
     older = previous if previous2 is None else previous2
-    d = jnp.asarray(delay, jnp.float32)[:, None]
+    d = jnp.asarray(delay, jnp.float32)
+    if d.ndim == action.ndim - 1:
+        d = d[..., None]
     w0 = jnp.clip(1.0 - d, 0.0, 1.0)
     w1 = jnp.clip(d, 0.0, 1.0) - jnp.clip(d - 1.0, 0.0, 1.0)
     w2 = jnp.clip(d - 1.0, 0.0, 1.0)
     return w0 * action + w1 * previous + w2 * older
+
+
+# v5Arm actuator command delay: 2..8 physics timesteps (10..40 ms), one fixed
+# lag per environment and episode (delay_hold_prob=1, delay_update_period=0).
+ACT_DELAY_LAG = (2, 8)
+# Exact v5arm actuator regex groups, in the current robot's DOF order:
+# 0 thigh pitch/yaw + knees, 1 thigh roll, 2 ankles, 3 torso + arms.
+# Each group has one fixed lag per environment and episode.
+def _act_delay_group(name):
+    if any(k in name for k in ("thigh_pitch", "thigh_yaw", "knee")):
+        return 0
+    if "thigh_roll" in name:
+        return 1
+    if "ankle" in name:
+        return 2
+    return 3
+
+
+ACT_DELAY_GROUP = np.asarray([_act_delay_group(name) for name in DOF], np.int32)
+
+
+def sample_act_delay(key, n):
+    groups = jax.random.randint(key, (n, 4), ACT_DELAY_LAG[0], ACT_DELAY_LAG[1] + 1).astype(jnp.int32)
+    return groups[:, jnp.asarray(ACT_DELAY_GROUP)]
+
+
+def target_with_actuator_delay(target, previous, previous2, lag, substep, fresh=None):
+    """One 5 ms append/compute of the reference DelayBuffer.
+
+    `fresh` is the number of initial policy steps whose history is not full yet:
+    2 backfills the reset command, 1 clamps to the first two policy targets, and
+    0 is the steady two-policy-history approximation. The lag is fixed per group
+    and episode and is shared by position, velocity and effort setpoints.
+    """
+    age = lag - substep
+    steady = jnp.where(age <= 0, target, jnp.where(age <= DECIMATION, previous, previous2))
+    if fresh is None:
+        return steady
+    initial = jnp.where(age <= 0, target, previous)
+    delayed = jnp.where((fresh == 1)[:, None], initial, steady)
+    return jnp.where((fresh >= 2)[:, None], target, delayed)
+
+
+def effective_target_with_actuator_delay(target, previous, previous2, lag, fresh=None):
+    """Exact four-substep mean of `target_with_actuator_delay`, used by the world model."""
+    steady = action_with_delay(target, previous, lag.astype(jnp.float32) / DECIMATION, previous2)
+    if fresh is None:
+        return steady
+    initial = action_with_delay(target, previous, jnp.minimum(lag, DECIMATION).astype(jnp.float32) / DECIMATION, previous)
+    effective = jnp.where((fresh == 1)[:, None], initial, steady)
+    return jnp.where((fresh >= 2)[:, None], target, effective)
 
 
 def observation_with_delay(previous_frame, frame, delay, reset=None, previous2=None):
@@ -367,9 +425,9 @@ def soft_up(height, R):
 
 
 # ------------------------------------------------------------------ pushes and shoves
-PUSH_INTERVAL = (5.0, 6.0)  # v5arm: one horizontal/yaw push every 5--6 s
-PUSH_ROOT = (1.0, 1.0, 0.0, 0.0, 0.0, 1.0)  # no vertical, roll or pitch impulse
-SHOVE_ROOT = (1.0, 1.0, 0.0, 1.0, 1.0, 1.5)  # a shove adds U[-1, 1] times these to the root velocity
+PUSH_INTERVAL = (5.0, 6.0)  # v5arm: one six-axis root-velocity increment every 5--6 s
+PUSH_ROOT = (0.5, 0.5, 0.4, 0.52, 0.52, 0.78)  # world vx/vy/vz and wx/wy/wz maxima
+SHOVE_ROOT = (1.0, 1.0, 0.0, 1.0, 1.0, 1.5)  # separate reset shove; unchanged by periodic-push alignment
 SHOVE_JOINT = 1.0  # ... and U[-1, 1] rad/s to every joint velocity
 
 

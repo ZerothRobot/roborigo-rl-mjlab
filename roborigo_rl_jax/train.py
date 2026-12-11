@@ -250,8 +250,9 @@ class RoboRigoRL:
         the state after the physics (a world-model transition), the context, and the flags and reward."""
         cmd = {"vel": s.cmd.vel, "heading": s.cmd.heading, "is_heading": s.cmd.is_heading, "is_standing": s.cmd.is_standing, "time_left": s.cmd.time_left}
         rec = {"s_qpos": tr.qpos, "s_qvel": tr.qvel, "s1_qpos": tr.qpos1, "s1_qvel": tr.qvel1, "target": tr.target, "xi": self.sim.context(s),
-               "bias": s.world.bias, "was_up": s.was_up, "obs": s.obs, "raw_obs": s.raw_obs, "delay": s.delay, "gyro": s.gyro,
-               "a_last": s.a_last, "a_ode": s.a_ode, "cmd": cmd, "c_obs": s.c_obs,
+               "bias": s.world.bias, "was_up": s.was_up, "obs": s.obs, "raw_obs": s.raw_obs, "delay": s.delay, "delay_phase": s.delay_phase, "gyro": s.gyro,
+               "a_last": s.a_last, "a_ode": s.a_ode, "target_hist": s.target_hist, "act_delay": s.act_delay, "act_fresh": s.act_fresh,
+               "cmd": cmd, "c_obs": s.c_obs,
                "foot_peak": s.footstep.peak, "foot_air": s.footstep.air, "foot_contact_time": s.footstep.contact_time,
                "foot_prev_contact": s.footstep.prev_contact,
                "t": s.t, "terrain_origin": s.terrain_origin,
@@ -354,7 +355,12 @@ class RoboRigoRL:
         return view.terrain if self.terrain_dim else None
 
     def critic_in(self, S, h, a_last, c_obs, xi, up, t, terrain=None):
-        """Privileged state, command, recovery context, and optional terrain; the actor never receives the latter."""
+        """Zero-delay, uncorrupted Critic state with optional privileged terrain.
+
+        In final gen3v5arm_s42 the Critic group has enable_corruption=false:
+        ObservationManager explicitly clears every configured Critic noise term.
+        The Actor-only gyro low-pass is not applied here either.
+        """
         upf = up.astype(jnp.float32)
         left = jnp.clip(1 - t.astype(jnp.float32) / env.GETUP_STEPS, 0.0, 1.0) * (1 - upf)
         parts = (nets.invariant_features(S, h), c_obs, a_last, xi, upf[:, None], left[:, None])
@@ -396,11 +402,13 @@ class RoboRigoRL:
             return x.mean() if sample_w is None else (x * sample_w).sum() / wsum
 
         def step(carry, k):
-            S, a_last, a_ode, hist, raw_hist, delay, gyro, cmd, c_obs, t, up, footstep = carry
+            S, a_last, a_ode, hist, raw_hist, delay, delay_phase, gyro, cmd, c_obs, t, up, footstep, target_hist, act_delay, act_fresh = carry
             k_o, k_c, k_delay = jax.random.split(k, 3)
             a = self.act(pi, obs_norm, hist, a_ode, out_bf16=bf16)
             v = sim.view_state(S, start["terrain_origin"], with_terrain=True)
-            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, env.joint_target(a, bias), xi, env.DT, terrain=self.terrain_features(v), out_bf16=bf16)
+            target = env.joint_target(a, bias)
+            effective_target = env.effective_target_with_actuator_delay(target, target_hist[:, 0], target_hist[:, 1], act_delay, act_fresh)
+            S1 = nets.wm_step(wm, wm_b, S, v.height, v.soles, effective_target, xi, env.DT, terrain=self.terrain_features(v), out_bf16=bf16)
             v1 = sim.view_state(S1, start["terrain_origin"], with_terrain=True)
             t1 = t + 1
             up1 = up | env.is_up(v1.kin.base_h, S1[1])  # (up: whether the robot had been up before this step, as in the simulator)
@@ -431,17 +439,20 @@ class RoboRigoRL:
             delayed = env.delay_frame(raw, raw_hist, delay)
             hist1 = env.push_frame(hist, delayed)
             raw_hist1 = env.push_raw(raw_hist, raw)
-            delay1 = env.update_delay(k_delay, delay, t1)
+            delay1 = env.update_delay(k_delay, delay, delay_phase, t1)
             cin1 = self.critic_in(S1, v1.height, a, c1, xi, up1, t1, self.terrain_features(v1)) if use_critic else zeros[:, None]
-            return (S1, a, a, hist1, raw_hist1, delay1, gyro1, cmd1, c1, t1, up1, footstep1), (r, d, frame1, gate, cin1, recovering.astype(jnp.float32))
+            target_hist1 = jnp.concatenate((target[:, None], target_hist[:, :1]), axis=1)
+            return (S1, a, a, hist1, raw_hist1, delay1, delay_phase, gyro1, cmd1, c1, t1, up1, footstep1,
+                    target_hist1, act_delay, jnp.maximum(act_fresh - 1, 0)), (r, d, frame1, gate, cin1, recovering.astype(jnp.float32))
 
         if c.imag_remat == "dots":
             step = jax.checkpoint(step, policy=jax.checkpoint_policies.dots_with_no_batch_dims_saveable)
         elif c.imag_remat == "full":
             step = jax.checkpoint(step)
         footstep0 = env.FootstepState(start["foot_peak"], start["foot_air"], start["foot_contact_time"], start["foot_prev_contact"])
-        init = (S0, start["a_last"], start["a_ode"], start["obs"], start["raw_obs"], start["delay"], start["gyro"],
-                start["cmd"], start["c_obs"], start["t"], start["was_up"] > 0, footstep0)
+        init = (S0, start["a_last"], start["a_ode"], start["obs"], start["raw_obs"], start["delay"], start["delay_phase"], start["gyro"],
+                start["cmd"], start["c_obs"], start["t"], start["was_up"] > 0, footstep0,
+                start["target_hist"], start["act_delay"], start["act_fresh"])
         _, (r, d, frames, gate, cins, rec) = jax.lax.scan(step, init, keys, unroll=c.imag_unroll)
         if use_amp:
             F = c.amp_frames
@@ -522,7 +533,7 @@ class RoboRigoRL:
         origins = flat(w["terrain_origin"][st])
         view = sim.view_state(S, origins, with_terrain=True)
         cin = self.critic_in(S, view.height, flat(w["a_last"][st]), flat(w["c_obs"][st]), flat(w["xi"][st]),
-                             flat(w["was_up"][st]) > 0, flat(w["t"][st]), self.terrain_features(view))  # fmt: skip
+                             flat(w["was_up"][st]) > 0, flat(w["t"][st]), self.terrain_features(view))
         V = critic.value(carry["critic"], cin).reshape(L + 1, n)
         done, term = w["done"][tr], w["term"][tr]
         trunc = done * (1 - term)  # a timeout: bootstrap with the value of the last state, s_k's (the state after it is not stored)

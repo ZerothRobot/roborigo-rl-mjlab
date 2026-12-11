@@ -62,6 +62,37 @@ def test_action_and_observation_delay_contract():
     assert env.OBS_DIM == 296
 
 
+def test_v5arm_actuator_delay_uses_fixed_physics_substeps():
+    target = jnp.ones((1, env.J))
+    previous = 2 * target
+    previous2 = 3 * target
+    assert env.ACT_DELAY_LAG == (2, 8)
+    lags = env.sample_act_delay(jax.random.PRNGKey(4), 512)
+    assert lags.shape == (512, env.J)
+    assert set(np.unique(lags)).issubset(set(range(2, 9)))
+    lag_np = np.asarray(lags)
+    for group in range(4):
+        members = lag_np[:, env.ACT_DELAY_GROUP == group]
+        np.testing.assert_array_equal(members, np.repeat(members[:, :1], members.shape[1], axis=1))
+    assert any(len(np.unique(row)) > 1 for row in lag_np)
+    for lag in range(2, 9):
+        lag_array = jnp.full((1, env.J), lag, jnp.int32)
+        executed = [env.target_with_actuator_delay(target, previous, previous2, lag_array, substep)
+                    for substep in range(env.DECIMATION)]
+        effective = env.effective_target_with_actuator_delay(target, previous, previous2, lag_array)
+        np.testing.assert_allclose(np.asarray(jnp.mean(jnp.stack(executed), axis=0)), np.asarray(effective), rtol=1e-6)
+        fresh = jnp.full((1,), 2, jnp.int32)
+        fresh_effective = env.effective_target_with_actuator_delay(target, previous, previous2, lag_array, fresh)
+        np.testing.assert_allclose(np.asarray(fresh_effective), np.asarray(target), rtol=1e-6)
+        initial = jnp.ones((1,), jnp.int32)
+        initial_substeps = [env.target_with_actuator_delay(target, previous, previous2, lag_array, substep, initial)
+                            for substep in range(env.DECIMATION)]
+        initial_effective = env.effective_target_with_actuator_delay(target, previous, previous2, lag_array, initial)
+        np.testing.assert_allclose(np.asarray(jnp.mean(jnp.stack(initial_substeps), axis=0)),
+                                   np.asarray(initial_effective), rtol=1e-6)
+    np.testing.assert_allclose(env.PUSH_ROOT, (.5, .5, .4, .52, .52, .78))
+
+
 def test_actuator_matches_mujoco():
     m = build_scene()
     rng = np.random.default_rng(0)

@@ -47,6 +47,17 @@ def terrain_edge_reached(xy, origin, episode_length, half_size, threshold_fracti
              (displacement[:, 1] > half_size * threshold_fraction)))
 
 
+def add_root_velocity_push(qpos, qvel, mask, kick):
+    """Add a world-frame six-axis root-velocity increment, preserving joint velocities.
+
+    MuJoCo stores the free joint's angular velocity in the body frame, whereas
+    v5Arm's push_by_setting_velocity samples root_link_vel_w in the world frame.
+    """
+    R = quat_to_mat(qpos[..., 3:7])
+    delta = jnp.concatenate((kick[..., :3], mv3(tr3(R), kick[..., 3:6]), jnp.zeros_like(qvel[..., 6:])), -1)
+    return qvel + jnp.where(mask[..., None], delta, 0.0)
+
+
 def contact_budget(num_envs: int, nconmax: int, nccdmax: int = 0):
     """Global ordinary/CCD contact capacities; nccdmax=0 preserves Warp's default naccdmax=naconmax."""
     if num_envs <= 0 or nconmax <= 0:
@@ -172,10 +183,14 @@ class State(NamedTuple):
     world: World
     obs: jax.Array  # (N, OBS_DIM) delayed/filtered actor observation history
     raw_obs: jax.Array  # (N, 2, FRAME_DIM) previous and second-previous raw frames
-    delay: jax.Array  # (N, 4) 0/1/2-step gyro, gravity, q and qd delays
+    delay: jax.Array  # (N, 4) 0/1/2-step gyro, gravity, q and qd delays; zero immediately after reset
+    delay_phase: jax.Array  # (N, 4) independent 0..49 update-phase offsets of the four DelayBuffers
     gyro: jax.Array  # (N, 3) latest low-pass filtered body angular velocity
     a_last: jax.Array  # (N, J) last raw action (zero after a reset)
     a_ode: jax.Array  # (N, J) last action without exploration noise (the ODE actor integrates from it)
+    target_hist: jax.Array  # (N, 2, J) previous and second-previous policy-step PD targets
+    act_delay: jax.Array  # (N, J) fixed 2..8-substep lag from the four v5arm actuator regex groups
+    act_fresh: jax.Array  # (N,) 2/1/0 initial policy steps before the 8-substep actuator history is full
     cmd: env.Cmd
     c_obs: jax.Array  # (N, 3) the command in the current observation
     terrain_origin: jax.Array  # (N, 3) static-course reset origin; zeros on flat
@@ -442,6 +457,7 @@ class Sim:
         ipos = tile(m.body_ipos).at[:, self.torso].add(com).at[:, self.base].add(base_com)
         bias = jax.random.uniform(k_b, (N, env.J), minval=-env.ENCODER_BIAS, maxval=env.ENCODER_BIAS)
         body_mass = tile(m.body_mass).at[:, self.torso].set(m.body_mass[self.torso] * mass[:, 0])
+        # Task override: scale torso inertia with torso mass (uniform-density DR).
         body_inertia = tile(m.body_inertia).at[:, self.torso].multiply(mass)
         dof_armature = tile(m.dof_armature)
         dof_damping = tile(m.dof_damping)
@@ -486,7 +502,7 @@ class Sim:
 
     def _reset(self, s: State, done, key) -> State:
         """Reset the envs where `done`: start state (`_fresh`), command drawn anew, last action zero, push schedule restarted."""
-        kf, kc, kp, ks = jax.random.split(key, 4)
+        kf, kc, kp, ks, ka, kd = jax.random.split(key, 6)
         sag = jax.random.uniform(ks, (self.N,), minval=jnp.deg2rad(env.ANKLE_SAG_DEG[0]), maxval=jnp.deg2rad(env.ANKLE_SAG_DEG[1]))
         sag_bias = s.world.bias.at[:, env.DOF.index("left_ankle_pitch")].set(sag).at[:, env.DOF.index("right_ankle_pitch")].set(-sag)
         world = s.world._replace(bias=jnp.where(done[:, None], sag_bias, s.world.bias))
@@ -497,21 +513,31 @@ class Sim:
         footstep = env.FootstepState(jnp.where(on, 0.0, s.footstep.peak), jnp.where(on, 0.0, s.footstep.air),
                                      jnp.where(on, 0.0, s.footstep.contact_time),
                                      jnp.where(on, 1.0, s.footstep.prev_contact))  # no fake landing event on a fresh reset
+        act_delay = env.sample_act_delay(ka, self.N)
+        delay_phase = env.sample_delay_phase(kd, self.N)
         return s._replace(data=d, world=world, a_last=jnp.where(on, 0.0, s.a_last),
-                          a_ode=jnp.where(on, 0.0, s.a_ode), cmd=cmd, t=jnp.where(done, 0, s.t),
+                          a_ode=jnp.where(on, 0.0, s.a_ode),
+                          target_hist=jnp.where(done[:, None, None], 0.0, s.target_hist),
+                          act_delay=jnp.where(done[:, None], act_delay, s.act_delay),
+                          act_fresh=jnp.where(done, 2, s.act_fresh),
+                          delay=jnp.where(on, 0, s.delay),
+                          delay_phase=jnp.where(on, delay_phase, s.delay_phase),
+                          cmd=cmd, t=jnp.where(done, 0, s.t),
                           was_up=jnp.where(done, was_up, s.was_up), down=jnp.where(done, ~was_up, s.down), push_t=jnp.where(done, 0, s.push_t),
                           push_at=jnp.where(done, self._push_interval(kp), s.push_at), footstep=footstep,
                           ep_sums=jnp.where(on, 0.0, s.ep_sums))  # fmt: skip
 
     def init(self, key) -> State:
         N, J = self.N, env.J
-        k_world, k_reset, k_t, k_obs, k_delay, key = jax.random.split(key, 6)
+        k_world, k_reset, k_t, k_obs, key = jax.random.split(key, 5)
         world = self.world(k_world)
         data = jax.vmap(lambda q: self.dx.replace(qpos=q))(jnp.zeros((N, self.m.nq), jnp.float32))
         z, zi, zb = jnp.zeros((N,), jnp.float32), jnp.zeros((N,), jnp.int32), jnp.zeros((N,), bool)
         cmd = env.Cmd(jnp.zeros((N, 3)), z, zb, zb, z, jnp.ones(3, jnp.float32))
-        s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, 2, env.FRAME_DIM)), jnp.zeros((N, 4), jnp.int32),
-                  jnp.zeros((N, 3)), jnp.zeros((N, J)), jnp.zeros((N, J)), cmd, jnp.zeros((N, 3)),
+        s = State(data, world, jnp.zeros((N, env.OBS_DIM)), jnp.zeros((N, 2, env.FRAME_DIM)),
+                  jnp.zeros((N, 4), jnp.int32), jnp.zeros((N, 4), jnp.int32),
+                  jnp.zeros((N, 3)), jnp.zeros((N, J)), jnp.zeros((N, J)), jnp.zeros((N, 2, J)), jnp.zeros((N, J), jnp.int32),
+                  jnp.zeros((N,), jnp.int32), cmd, jnp.zeros((N, 3)),
                   jnp.zeros((N, 3)), zi, jnp.arange(N, dtype=jnp.int32) % len(TERRAIN_TYPES),
                   zi, jnp.ones((N,), bool), jnp.zeros((N,), bool), zi, zi,
                   env.FootstepState(jnp.zeros((N, 2)), jnp.zeros((N, 2)), jnp.zeros((N, 2)), jnp.zeros((N, 2))),
@@ -526,8 +552,7 @@ class Sim:
         gyro = mv3(tr3(S[1]), S[3])
         frame = env.obs_frame(S, s.a_last, c_obs, k_obs, phase_obs=phase_obs, gyro=gyro, q_bias=s.world.bias)
         raw_obs = jnp.tile(frame[:, None], (1, 2, 1))
-        delay = env.sample_delay(k_delay, N)
-        return s._replace(c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)), raw_obs=raw_obs, delay=delay, gyro=gyro)
+        return s._replace(c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)), raw_obs=raw_obs, gyro=gyro)
 
     # ------------------------------------------------------------------ physics
     def contact_stats(self, data):
@@ -564,20 +589,22 @@ class Sim:
         touch = jnp.zeros((N,)).at[w].max(tc.astype(jnp.float32)) > 0
         return force, found, hit, touch, terrain_found
 
-    def physics(self, world: World, data, target):
-        """4 substeps with the actuator's control recomputed before each; the feet's contact and the termination contact after the last
-        substep, and the number of substeps with a self-collision."""
+    def physics(self, world: World, data, target, target_hist=None, act_delay=None, fresh=None):
+        """4 substeps with the actuator's control recomputed before each; optional fixed-lag v5Arm command delay."""
         mx = world.model.tree_replace({k: getattr(world, k) for k in WORLD_FIELDS})
         step = jax.vmap(lambda m_, d, c: mjx.step(m_, d.replace(ctrl=c)), in_axes=(self.axes, 0, 0))
 
-        def sub(carry, _):
+        def sub(carry, substep):
             d, hits, overflow = carry
-            d = step(mx, d, env.actuator_ctrl(d.qpos[:, self.qa], d.qvel[:, self.va], target, world.act))
+            executed = target if act_delay is None else env.target_with_actuator_delay(
+                target, target_hist[:, 0], target_hist[:, 1], act_delay, substep, fresh)
+            d = step(mx, d, env.actuator_ctrl(d.qpos[:, self.qa], d.qvel[:, self.va], executed, world.act))
             force, found, hit, touch, terrain_found = self.contact_stats(d)
             overflow = jnp.bitwise_or(overflow, jnp.bitwise_or.reduce(d._impl.overflow))
             return (d, hits + hit, overflow), (force, found, touch, terrain_found)
 
-        (data, hits, overflow), (force, found, touch, terrain_found) = jax.lax.scan(sub, (data, jnp.zeros((self.N,)), jnp.zeros((), jnp.int32)), None, length=env.DECIMATION)
+        (data, hits, overflow), (force, found, touch, terrain_found) = jax.lax.scan(
+            sub, (data, jnp.zeros((self.N,)), jnp.zeros((), jnp.int32)), jnp.arange(env.DECIMATION))
         return data, force[-1], found[-1], hits, touch[-1], overflow, terrain_found[-1]
 
     # ------------------------------------------------------------------ one policy step
@@ -586,7 +613,10 @@ class Sim:
         key, k_reset, k_cmd, k_obs, k_push, k_push_at, k_delay = jax.random.split(s.key, 7)
         a = action.astype(jnp.float32)
         target = env.joint_target(a, s.world.bias)
-        data, foot_force, contact, hits, touch, overflow, terrain_contact = self.physics(s.world, s.data, target)
+        effective_target = env.effective_target_with_actuator_delay(
+            target, s.target_hist[:, 0], s.target_hist[:, 1], s.act_delay, s.act_fresh)
+        data, foot_force, contact, hits, touch, overflow, terrain_contact = self.physics(
+            s.world, s.data, target, s.target_hist, s.act_delay, s.act_fresh)
         S0, S1 = unflatten(s.data.qpos, s.data.qvel), unflatten(data.qpos, data.qvel)
         t = s.t + 1
         v = self.view_state(S1, s.terrain_origin)
@@ -637,7 +667,9 @@ class Sim:
         for i, name in enumerate(TERRAIN_TYPES):
             mask = s.terrain_type == i
             stats[f"terrain_type_{name}"] = (level_after * mask).sum() / jnp.maximum(mask.sum(), 1)
-        s1 = s._replace(data=data, a_last=a, a_ode=a if clean is None else clean.astype(jnp.float32), t=t, was_up=was_up1,
+        s1 = s._replace(data=data, a_last=a, a_ode=a if clean is None else clean.astype(jnp.float32),
+                        target_hist=jnp.concatenate((target[:, None], s.target_hist[:, :1]), axis=1),
+                        act_fresh=jnp.maximum(s.act_fresh - 1, 0), t=t, was_up=was_up1,
                         footstep=footstep1, ep_sums=ep_sums)
         if self.course is not None:
             origins = jnp.asarray(self.course.origins)[level_after, s.terrain_type]
@@ -646,10 +678,8 @@ class Sim:
         cmd = env.tick(s1.cmd, k_cmd)
         push_t = s1.push_t + 1
         push = (push_t == s1.push_at) & self.push
-        qvel = s1.data.qvel  # v5arm push: overwrite only horizontal linear and yaw velocities
         kick = jax.random.uniform(k_push, (N, 6), minval=-1.0, maxval=1.0) * jnp.asarray(env.PUSH_ROOT)
-        for axis in (0, 1, 5):
-            qvel = qvel.at[:, axis].set(jnp.where(push, kick[:, axis], qvel[:, axis]))
+        qvel = add_root_velocity_push(s1.data.qpos, s1.data.qvel, push, kick)
         s1 = s1._replace(data=s1.data.replace(qvel=qvel), push_t=jnp.where(push, 0, push_t), push_at=jnp.where(push, self._push_interval(k_push_at), s1.push_at))
         stats["pushes"] = push.sum().astype(jnp.float32)
         S2 = unflatten(s1.data.qpos, s1.data.qvel)
@@ -661,7 +691,7 @@ class Sim:
         delayed = env.delay_frame(raw, s1.raw_obs, s1.delay)
         raw_obs = env.push_raw(s1.raw_obs, raw, done)
         obs = env.push_frame(s.obs, delayed, done)
-        delay = env.update_delay(k_delay, s1.delay, s1.t, ~done)
+        delay = env.update_delay(k_delay, s1.delay, s1.delay_phase, s1.t, ~done)
         s2 = s1._replace(obs=obs, raw_obs=raw_obs, delay=delay, gyro=gyro, cmd=cmd, c_obs=c_obs, key=key)
-        return s2, Transition(s.data.qpos, s.data.qvel, target, data.qpos, data.qvel, reward, terminated, timeout & ~terminated, diverged, parts,
+        return s2, Transition(s.data.qpos, s.data.qvel, effective_target, data.qpos, data.qvel, reward, terminated, timeout & ~terminated, diverged, parts,
                               contact, v.reward_clearance, stats)  # fmt: skip

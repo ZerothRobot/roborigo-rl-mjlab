@@ -15,7 +15,7 @@ import pytest
 from roborigo_rl_jax import amp, critic, env, nets
 from roborigo_rl_jax.getup_amp import GetupDemos
 from roborigo_rl_jax.rot import quat_to_mat
-from roborigo_rl_jax.sim import Sim, contact_budget, native_hull_vertices
+from roborigo_rl_jax.sim import Sim, add_root_velocity_push, contact_budget, native_hull_vertices
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +85,16 @@ def test_reset_banks_and_amp_windows(sim):
     assert getup.n_windows > 0
     down = getup.sample(jax.random.PRNGKey(3), 8)
     assert down.shape == (8, 10, 60) and bool(jnp.isfinite(down).all())
+
+
+def test_periodic_push_adds_world_velocity_without_touching_joints():
+    qpos = jnp.zeros((2, 7)).at[:, 3].set(1.0)
+    qvel = jnp.arange(2 * (6 + env.J), dtype=jnp.float32).reshape(2, -1) / 100
+    kick = jnp.asarray([[.2, -.3, .4, .1, -.2, .3], [1., 1., 1., 1., 1., 1.]])
+    out = add_root_velocity_push(qpos, qvel, jnp.asarray([True, False]), kick)
+    np.testing.assert_allclose(np.asarray(out[0, :6]), np.asarray(qvel[0, :6] + kick[0]), atol=1e-7)
+    np.testing.assert_allclose(np.asarray(out[0, 6:]), np.asarray(qvel[0, 6:]), atol=0)
+    np.testing.assert_allclose(np.asarray(out[1]), np.asarray(qvel[1]), atol=0)
 
 
 def test_ccd_budget_is_independent_and_backwards_compatible():

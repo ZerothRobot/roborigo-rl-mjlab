@@ -98,9 +98,14 @@ def test_group_delays_preserve_command_phase_and_action_channels():
     np.testing.assert_allclose(delayed[0, 32:53], raw_hist[0, 0, 32:53])
     np.testing.assert_allclose(delayed[0, 53:74], raw[0, 53:74])
     assert env._NOISE[32:53].min() == pytest.approx(1.5)
-    d = env.sample_delay(jax.random.PRNGKey(0), 8)
-    assert set(np.unique(d)).issubset({0, 1, 2})
-    np.testing.assert_array_equal(env.update_delay(jax.random.PRNGKey(1), d, jnp.ones(8, jnp.int32)), d)
+    d = jnp.zeros((8, 4), jnp.int32)
+    phase = env.sample_delay_phase(jax.random.PRNGKey(0), 8)
+    assert phase.shape == (8, 4) and set(np.unique(phase)).issubset(set(range(50)))
+    t = jnp.ones(8, jnp.int32)
+    updated = env.update_delay(jax.random.PRNGKey(1), d, phase, t)
+    scheduled = ((t[:, None] + phase) % env.DELAY_UPDATE_PERIOD) == 0
+    np.testing.assert_array_equal(np.asarray(updated)[~np.asarray(scheduled)], np.asarray(d)[~np.asarray(scheduled)])
+    np.testing.assert_array_equal(env.update_delay(jax.random.PRNGKey(2), d, phase, t, active=False), d)
 
 
 def test_real_terrain_init_and_step_keep_gen3_rollout_state():
@@ -108,6 +113,15 @@ def test_real_terrain_init_and_step_keep_gen3_rollout_state():
     state = physics.init(jax.random.PRNGKey(3))
     assert state.obs.shape == (4, 296) and state.raw_obs.shape == (4, 2, 74)
     assert state.footstep.air.shape == (4, 2)
+    assert state.target_hist.shape == (4, 2, env.J)
+    assert state.act_delay.shape == (4, env.J)
+    assert bool(jnp.all(state.act_fresh == 2))
+    assert state.delay_phase.shape == (4, 4)
+    np.testing.assert_array_equal(state.delay, jnp.zeros((4, 4), jnp.int32))
+    mass_ratio = np.asarray(state.world.body_mass[:, physics.torso]) / physics.m.body_mass[physics.torso]
+    np.testing.assert_allclose(np.asarray(state.world.body_inertia[:, physics.torso]),
+                               np.asarray(physics.m.body_inertia[physics.torso])[None] * mass_ratio[:, None], rtol=1e-6)
+    assert set(np.unique(state.act_delay)).issubset(set(range(2, 9)))
     limited = physics.set_terrain(state, 10)
     assert int(limited.terrain_level.max()) == 5
     assert physics.context(state).shape == (4, 12)

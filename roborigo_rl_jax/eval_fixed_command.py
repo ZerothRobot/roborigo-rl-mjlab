@@ -89,8 +89,11 @@ def main():
         s = s._replace(data=data, cmd=cmd, c_obs=c_obs, obs=jnp.tile(frame, (1, env.HIST)),
                        raw_obs=jnp.tile(frame[:, None], (1, 2, 1)), delay=jnp.zeros((a.n, 4), jnp.int32), gyro=gyro,
                        a_last=jnp.zeros((a.n, env.J)), a_ode=jnp.zeros((a.n, env.J)),
+                       target_hist=jnp.zeros((a.n, 2, env.J)),
+                       act_delay=jnp.zeros((a.n, env.J), jnp.int32) if a.nominal else s.act_delay,
+                       act_fresh=jnp.full((a.n,), 2, jnp.int32),
                        t=jnp.zeros((a.n,), jnp.int32), was_up=jnp.ones((a.n,), bool),
-                       down=jnp.zeros((a.n,), bool), push_at=jnp.full((a.n,), 10**9, jnp.int32))  # fmt: skip
+                       down=jnp.zeros((a.n,), bool), push_t=jnp.zeros((a.n,), jnp.int32), push_at=jnp.full((a.n,), 10**9, jnp.int32))  # fmt: skip
         trace = []
         rec = []
         fell_at = None
