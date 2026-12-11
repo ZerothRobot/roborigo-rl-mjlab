@@ -75,3 +75,8 @@ R01B 90 分钟与 12450 部署窗口的同定义未加权量：动作变化 `9.0
 - 启动器：`tools/train_gen3_terrain_r03_90m.sh`；启动器参数 diff 仅新增 `--terrain_rewards full`，shell 语法检查通过。
 - 回归：核心 34 项加任务配置 4 项，合计 **38 项通过**，覆盖 weak 默认兼容性、full 权重和 12450 抬脚语义。实现补丁保存为 `ablations/r03-full-terrain-rewards.patch`。
 - 完成 R03 后与 R02B、R01B 和 12450 按相同时间/迭代窗口比较；不预设恢复全量奖励一定更优，任何 GPU 训练仍在运行时不重叠启动。
+- R03 正式 run：`/home/zeitvex/roborigo-rl-jax-gen3-ablations/runs/r03-full-terrain-reward-no-loco-amp-actor12450-seed0`。
+- 启动：`2026-12-12T01:30:46+08:00`，PID `243912`，seed 0，训练 90 分钟；启动前训练进程和 GPU 均为空。代码提交 `c24f1a639e638cd3ffa7703bc0fbe17b4077e3d7`，已推送。
+- 实际 config 与 R02B 补齐默认 `terrain_rewards=weak` 后逐键比较：除 `log_dir` 外仅 `terrain_rewards: weak -> full`；源 averaged Actor SHA-256 再次核对一致。
+- 启动健康：编译 159 秒、启动 219 秒后出现有效日志；`it 100` 时 1,081,344 环境步，最近窗口起身 `15/15`，`nonfinite=0`、`nonfinite_env=0`、`overflow_ccd=0`、`diverged=0`、`wm_gated=0`、`gn_gated=0`，进程与 GPU 正常。早期日志不能用于判断全量地形奖励的效果。
+- 下一次接续：`2026-12-12 03:11:00 +08:00`，复用现有任务；仍在收尾则顺延 15 分钟。
