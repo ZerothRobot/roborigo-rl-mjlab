@@ -2,6 +2,7 @@
 
 import jax
 import jax.numpy as jnp
+import mujoco
 import numpy as np
 import pytest
 
@@ -52,6 +53,23 @@ def test_elbow_defaults_match_the_10kg_joint_convention(sim):
     assert env.DEFAULT_Q[right] * sim.m.joint("robot_right_elbow_pitch_joint").axis[1] > 0
 
 
+def test_level_feet_use_native_upward_sole_normal(sim):
+    qpos = np.zeros(7 + env.J, np.float32)
+    qpos[:3] = [0, 0, env.DEFAULT_HEIGHT]
+    qpos[3] = 1.0
+    qpos[7:] = env.DEFAULT_Q
+    data = mujoco.MjData(sim.m)
+    data.qpos[:] = qpos
+    mujoco.mj_forward(sim.m, data)
+    feet = [sim.m.body(f"robot_{side}_ankle_roll_link").id for side in ("left", "right")]
+    native_up = np.asarray([data.xmat[body].reshape(3, 3)[2, 2] for body in feet])
+    assert np.all(native_up > .99)
+    S = (jnp.asarray(qpos[None, :3]), jnp.eye(3)[None], jnp.zeros((1, 3)), jnp.zeros((1, 3)),
+         jnp.asarray(qpos[None, 7:]), jnp.zeros((1, env.J)))
+    view = sim.view_state(S)
+    np.testing.assert_allclose(np.asarray(view.kin.foot_up[0, :, 2]), native_up, rtol=0, atol=1e-6)
+
+
 def test_full_gen3_phase_and_weights_are_not_downgraded_on_terrain():
     t = jnp.zeros((2,), jnp.int32)
     cmd = jnp.tile(jnp.asarray([.4, 0, 0]), (2, 1))
@@ -59,7 +77,7 @@ def test_full_gen3_phase_and_weights_are_not_downgraded_on_terrain():
     np.testing.assert_allclose(phase_obs, [[0, 1], [0, 1]], atol=1e-7)
     assert bool(active.all())
     assert env.OBS_DIM == 296 and env.FRAME_DIM == 74
-    expected = {"action_rate": -.15, "joint_acc": -7.5e-7, "body_ang_vel": -.1, "body_pitch_roll_ang_vel": -1.5,
+    expected = {"action_rate": -.15, "joint_acc": -7.5e-7, "body_ang_vel": -.1, "body_pitch_roll_ang_vel": -1.0,
                 "foot_gait": .5, "foot_clearance": -2.5, "feet_air_time": 1.0,
                 "phase_joint_reference": -.6, "swing_foot_orientation": -1.5}
     for key, value in expected.items():

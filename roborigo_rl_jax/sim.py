@@ -369,7 +369,8 @@ class Sim:
         foot_v = V[..., 1:3, :] + jnp.cross(W[..., 1:3, :], mv3(Rs[..., 1:3, :, :], self.site_off))
         foot_site = P[..., 1:3, :] + mv3(Rs[..., 1:3, :, :], self.site_off)
         foot_p = jnp.einsum("...ji,...fj->...fi", R, foot_site - p[..., None, :])
-        foot_up = -Rs[..., 1:3, :, 2]
+        # The 10 kg ankle-roll body Z axis points up in a level stance; native MuJoCo xmat confirms the convention.
+        foot_up = Rs[..., 1:3, :, 2]
 
         def points(local, frame):
             return P[..., frame, :] + mv3(Rs[..., frame, :, :], local)
