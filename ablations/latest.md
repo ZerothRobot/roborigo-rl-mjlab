@@ -43,4 +43,10 @@ R01B 90 分钟与 12450 部署窗口的同定义未加权量：动作变化 `9.0
 - 唯一变量：`amp_loco_w: 1.0 -> 0.0`。其余初始化、弱地形奖励、课程、DR、完整平地奖励、优化器、seed、起身 AMP 和逐电机恢复功率约束全部保持 R01B 配置。
 - 启动器：`tools/train_gen3_terrain_r02_90m.sh`；`amp_getup=1`、`amp_getup_full=1` 明确保留。
 - 启动前回归：核心 34 项加任务配置 4 项，合计 38 项通过；启动器参数 diff 仅 `amp_loco_w` 一项，shell 语法检查通过。
+- 首次 R02 路径失败：`runs/r02-weak-terrain-no-loco-amp-actor12450-seed0` 于 `2026-12-11T23:39:16+08:00` 启动时，从 run 内副本调用启动器使其 `cd` 到错误目录，源权重相对路径未找到；在 config 和训练日志产生前退出，不是实验效果失败，现场保留。
+- 正式 R02B run：`/home/zeitvex/roborigo-rl-jax-gen3-ablations/runs/r02b-weak-terrain-no-loco-amp-actor12450-seed0`。
+- 启动：`2026-12-11T23:39:34+08:00`，PID `240669`，seed 0，训练 90 分钟，编译与收尾另计；已核对唯一训练进程、GPU 占用及命令行 `amp_loco_w=0.0`、`amp_getup=1`。
+- 代码与实验包提交：`b37dc6b749b46dde57207296e1a5126e197fc7b9`，已推送；run 保存 launcher、补丁、commit、源权重哈希、PID 和启动时间。
+- 启动健康验证：编译 158 秒、启动 218 秒后已产生有效 `log.jsonl`；到 `it 200` 时约 1.9M 环境步，`r_amp=0` 符合行走 AMP 奖励关闭，`ampg` 仍在工作，最近窗口起身 `14/14`，`nonfinite=0`、`overflow_ccd=0`、`wm_gated=0`、`gn_gated=0`。最初几百迭代的行走 AMP ramp 尚未起效，不能据此比较 R01B/R02B 效果。
+- 下一次接续：`2026-12-12 01:21:00 +08:00`，复用现有任务；仍在收尾则顺延 15 分钟。
 - 完成 R02 后与 R01B 和 12450 按相同时间/迭代窗口比较；不预设关闭 AMP 一定更优，任何 GPU 训练仍在运行时不重叠启动。
