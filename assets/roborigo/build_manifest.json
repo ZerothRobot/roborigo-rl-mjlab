@@ -1,0 +1,43 @@
+{
+  "source": "assets\\roborigo\\urdf\\Roborigo.urdf",
+  "source_sha256": "46617b40c932bcf5b14b0dcc901656fc01ea0027afe0aef43f22833ace0f4a76",
+  "source_total_mass": 10.0,
+  "default_height": 0.38018480287871786,
+  "native_meshes": true,
+  "visual_geoms": 22,
+  "collision_geoms": 22,
+  "mesh_sha256": {
+    "base_link.STL": "582a1c8cc51577773f1b61e09204fb442f1a782f93b3e766adea064b80bf6cf9",
+    "link_3.STL": "4602619ed048740e6502e27707f58f6a41c84655e8a20e4f6a431ccda5b3f982",
+    "link_2.STL": "447b5fb3d80ef9fe406949c34ecdad2e3d865d1188a895a6f738e339e93e7393",
+    "link_1.STL": "09907924c617ee0747353feb89c4e291f870102deaa60ee12afb4c0ab3cf58f8",
+    "link_4.STL": "52c36889ee827d7fb8c0f2e4575456b1656395c3c072d035629bc19905352782",
+    "link_5.STL": "b50e476ad042cf0491957a2c67bdf71ff170c2e003e6068e09c7e4548fc33bea",
+    "link_6.STL": "7b120f67d2fb3e7307a9993999d7170c75e1a4e70c2aec8360a4bf03f46fed9a",
+    "link_9.STL": "afc0f01351d39fb7196d51824006fddcf708470f8b54090e813c6b8adb870d3e",
+    "link_8.STL": "f766a714877983dece0b37aaa1730e74a8f1096fbb7a38a17fea641bb7af1bfd",
+    "link_7.STL": "f0a66bd4bcf98adce48d930526c0eecb687abcdcbc0b0dd95d27fdfa39dd36b7",
+    "link_10.STL": "694c95f23957ff9b074d6e1a7c50083f0414afb4be8e4d9b8fe3a6d8d1255ae1",
+    "link_11.STL": "088dfcf0a9e4f00e1acc06bd1d9f1395012ceaf342935689b874ca9b50e94c8f",
+    "link_12.STL": "620a18fe01e1177991eab5990dc67c6616d7283cde82f73c55f4a3517d314cd1",
+    "link_13.STL": "cdb111452fec4d852941ae4ee345868f9361b04d88769895518343b80ddf2bed",
+    "link_14.STL": "a13a19997d5b1112b334fd9a4b9bf56760ef9e9efb1438c98c31f30da28c4127",
+    "link_15.STL": "a8d9d32d49509480845481508791c977f935282495e381f07db179a9c4af9615",
+    "link_16.STL": "03779ebffef7b8e97bbaf42d89108553e687961830bb84507e289dd9820dbde4",
+    "link_17.STL": "d6e131ab7467b90a25a347f2247981e8d722839dff4d50f2fb1bcddd9a74a55c",
+    "link_19.STL": "a8615df7c0feabf4bf7fd03151b8ae4ccfa74f0c2f10a1d28c4c6ad48408ae4f",
+    "link_20.STL": "41a727a37d7a5704edb315c09a1421ff2e55330d47accd907c12dc1ebd297ce5",
+    "link_21.STL": "26a354de6394b66f862fe05e38bf9c7aa696c6d8ed33867fdc134f25f2a9db19",
+    "link_22.STL": "68ee71d154df0822d0bbc80975a2faaedd740bfe49439d84e890badd848adead"
+  },
+  "excluded_body_pairs": [
+    [
+      "left_knee_link",
+      "left_ankle_roll_link"
+    ],
+    [
+      "right_knee_link",
+      "right_ankle_roll_link"
+    ]
+  ]
+}
