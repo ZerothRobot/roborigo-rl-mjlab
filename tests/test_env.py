@@ -171,10 +171,10 @@ def test_rewards_and_amp_frame_shapes():
     contact = jnp.ones((N, 2))
     q_soft = jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3)
 
-    def terms(c, k=kin, ph=phase0, ct=contact, fs=None, force=None, state=S, ctarget=env.FOOT_CLEARANCE, terrain=False, profile="weak"):
+    def terms(c, k=kin, ph=phase0, ct=contact, fs=None, force=None, state=S, ctarget=env.FOOT_CLEARANCE, terrain=False):
         return env.reward_terms(S, state, k, zeros_a, zeros_a, c, jnp.zeros(N, bool), jnp.zeros(N), ct,
                                 jnp.zeros(N), q_soft, clearance_target=ctarget, footstep=fs, phase=ph, foot_force=force,
-                                terrain_adaptive=terrain, terrain_rewards=profile)
+                                terrain_adaptive=terrain)
 
     assert set(terms(cmd)) == set(env.TERMS)
     assert all(v.shape == (N,) and bool(jnp.isfinite(v).all()) for v in terms(cmd).values())
@@ -212,39 +212,19 @@ def test_rewards_and_amp_frame_shapes():
     high = terms(move_cmd, high_kin, phase, jnp.tile(jnp.asarray([0., 1.]), (N, 1)))
     np.testing.assert_allclose(np.asarray(high["foot_clearance"]), (.02 / .075) ** 2, rtol=1e-6)
 
-    # Rough terrain restores cd846cb's one-sided, velocity-weighted shortfall.
-    # Both feet move at unit planar speed in this fixture: (.12-.075)+(.04-.02)=.065.
+    # Rough terrain preserves Gen3's half-sine timing, normalized error and full
+    # weight. Only the per-foot height base adapts to obstacles; excess is free.
     obstacle_target = jnp.tile(jnp.asarray([.12, .04]), (N, 1))
     obstacle_kin = kin._replace(foot_h=jnp.tile(jnp.asarray([.075, .02]), (N, 1)))
     rough = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True)
-    np.testing.assert_allclose(np.asarray(rough["foot_clearance"]), .065, rtol=1e-6)
+    # Left is mid-swing: support=min(foot_h)=.02, desired=.02+.12, shortfall=.065.
+    np.testing.assert_allclose(np.asarray(rough["foot_clearance"]), (.065 / .12) ** 2, rtol=1e-6)
     above = terms(move_cmd, obstacle_kin._replace(foot_h=jnp.tile(jnp.asarray([.20, .08]), (N, 1))),
                   phase, ctarget=obstacle_target, terrain=True)
     np.testing.assert_allclose(np.asarray(above["foot_clearance"]), 0., atol=1e-7)
-    # The full profile restores the 12450 obstacle-aware half-sine error rather
-    # than the weak profile's unnormalized velocity-weighted shortfall.
-    full = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True, profile="full")
-    base_target = jnp.maximum(obstacle_target, env.FOOT_CLEARANCE)
-    swing_progress = jnp.clip((phase - env.GAIT_STANCE) / (1.0 - env.GAIT_STANCE), 0.0, 1.0)
-    swing = (phase >= env.GAIT_STANCE).astype(jnp.float32)
-    rough_des = jnp.min(obstacle_kin.foot_h, axis=-1, keepdims=True) + base_target * jnp.sin(jnp.pi * swing_progress)
-    expected_full = jnp.sum(jnp.square(jnp.clip((rough_des - obstacle_kin.foot_h) / base_target, min=0.0)) * swing, -1)
-    np.testing.assert_allclose(np.asarray(full["foot_clearance"]), np.asarray(expected_full), rtol=1e-6)
-    full_above = terms(move_cmd, obstacle_kin._replace(foot_h=jnp.tile(jnp.asarray([.20, .08]), (N, 1))),
-                       phase, ctarget=obstacle_target, terrain=True, profile="full")
-    np.testing.assert_allclose(np.asarray(full_above["foot_clearance"]), 0., atol=1e-7)
-    split = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
-                  profile="weak_weights_full_clearance")
-    np.testing.assert_allclose(np.asarray(split["foot_clearance"]), np.asarray(full["foot_clearance"]), rtol=1e-6)
-    split_above = terms(move_cmd, obstacle_kin._replace(foot_h=jnp.tile(jnp.asarray([.20, .08]), (N, 1))),
-                        phase, ctarget=obstacle_target, terrain=True, profile="weak_weights_full_clearance")
-    np.testing.assert_allclose(np.asarray(split_above["foot_clearance"]), 0., atol=1e-7)
     rough_weighted = env.weighted(rough, terrain_adaptive=True)
-    split_weighted = env.weighted(split, terrain_adaptive=True, terrain_rewards="weak_weights_full_clearance")
-    np.testing.assert_allclose(np.asarray(split_weighted["foot_clearance"]),
-                               env.DT * -.25 * split["foot_clearance"], rtol=1e-6)
     np.testing.assert_allclose(np.asarray(rough_weighted["foot_clearance"]),
-                               env.DT * -.25 * rough["foot_clearance"], rtol=1e-6)
+                               env.DT * env.WEIGHTS["foot_clearance"] * rough["foot_clearance"], rtol=1e-6)
     assert env.WEIGHTS["feet_air_time"] == 1.0
     assert env.WEIGHTS["phase_joint_reference"] == -.6
     assert env.WEIGHTS["foot_gait"] == .5
@@ -253,34 +233,8 @@ def test_rewards_and_amp_frame_shapes():
     assert env.WEIGHTS["body_ang_vel"] == -.1
     assert env.WEIGHTS["body_pitch_roll_ang_vel"] == -1.0
     assert env.WEIGHTS["swing_foot_orientation"] == -1.5
-    np.testing.assert_allclose(np.asarray(rough_weighted["action_rate"]), env.DT * -.01 * rough["action_rate"])
-    action_rate = env.weighted(rough, terrain_adaptive=True, terrain_rewards="weak_full_action_rate")
-    np.testing.assert_allclose(np.asarray(action_rate["action_rate"]), env.DT * -.15 * rough["action_rate"])
-    np.testing.assert_allclose(np.asarray(action_rate["phase_joint_reference"]), env.DT * -.06 * rough["phase_joint_reference"])
-    np.testing.assert_allclose(np.asarray(action_rate["foot_clearance"]), env.DT * -.25 * rough["foot_clearance"])
-    action_clearance = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
-                             profile="weak_full_action_rate")
-    np.testing.assert_allclose(np.asarray(action_clearance["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
-    action_phase = env.weighted(rough, terrain_adaptive=True, terrain_rewards="weak_full_action_phase")
-    np.testing.assert_allclose(np.asarray(action_phase["action_rate"]), env.DT * -.15 * rough["action_rate"])
-    np.testing.assert_allclose(np.asarray(action_phase["phase_joint_reference"]), env.DT * -.6 * rough["phase_joint_reference"])
-    np.testing.assert_allclose(np.asarray(action_phase["foot_gait"]), env.DT * .25 * rough["foot_gait"])
-    phase_clearance = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
-                            profile="weak_full_action_phase")
-    np.testing.assert_allclose(np.asarray(phase_clearance["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
-    action_phase_gait = env.weighted(rough, terrain_adaptive=True, terrain_rewards="weak_full_action_phase_gait")
-    np.testing.assert_allclose(np.asarray(action_phase_gait["action_rate"]), env.DT * -.15 * rough["action_rate"])
-    np.testing.assert_allclose(np.asarray(action_phase_gait["phase_joint_reference"]), env.DT * -.6 * rough["phase_joint_reference"])
-    np.testing.assert_allclose(np.asarray(action_phase_gait["foot_gait"]), env.DT * .5 * rough["foot_gait"])
-    np.testing.assert_allclose(np.asarray(action_phase_gait["feet_air_time"]), env.DT * .20 * rough["feet_air_time"])
-    np.testing.assert_allclose(np.asarray(action_phase_gait["foot_clearance"]), env.DT * -.25 * rough["foot_clearance"])
-    phase_gait_clearance = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
-                                 profile="weak_full_action_phase_gait")
-    np.testing.assert_allclose(np.asarray(phase_gait_clearance["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
-    np.testing.assert_allclose(np.asarray(rough_weighted["feet_air_time"]), env.DT * .20 * rough["feet_air_time"])
-    np.testing.assert_allclose(np.asarray(rough_weighted["phase_joint_reference"]), env.DT * -.06 * rough["phase_joint_reference"])
-    np.testing.assert_allclose(np.asarray(rough_weighted["body_pitch_roll_ang_vel"]), 0., atol=0)
-    np.testing.assert_allclose(np.asarray(env.weighted(rough)["action_rate"]), env.DT * -.15 * rough["action_rate"])
+    np.testing.assert_allclose(np.asarray(rough_weighted["action_rate"]), env.DT * -.15 * rough["action_rate"])
+    np.testing.assert_allclose(np.asarray(env.weighted(rough)["action_rate"]), np.asarray(rough_weighted["action_rate"]))
 
     tilted_up = foot_up.at[:, 0, :].set(jnp.asarray([np.sin(.2), 0., np.cos(.2)]))
     tilted = terms(move_cmd, target_kin._replace(foot_up=tilted_up), phase, jnp.tile(jnp.asarray([0., 1.]), (N, 1)))
@@ -344,39 +298,3 @@ def test_rewards_and_amp_frame_shapes():
     amp.use_wrists(True)
     f = amp.frame(S, jnp.zeros((N, 4, 3)))
     assert f.shape == (N, amp.FRAME_DIM) == (N, 60)
-
-
-def test_getup_power_penalty_is_per_joint_recovery_only_and_dt_scaled():
-    N = 2
-    q = jnp.tile(jnp.asarray(env.DEFAULT_Q), (N, 1))
-    qd = jnp.zeros((N, env.J)).at[:, 0].set(jnp.asarray([8.0, -8.0]))
-    S = (jnp.zeros((N, 3)).at[:, 2].set(env.DEFAULT_HEIGHT), jnp.tile(jnp.eye(3), (N, 1, 1)),
-         jnp.zeros((N, 3)), jnp.zeros((N, 3)), q, qd)
-    kin = env.Kin(S[1], S[2], S[3], jnp.zeros((N, 2, 3)), jnp.zeros((N, 2)), S[0][:, 2],
-                  jnp.zeros((N, 2, 3)), jnp.tile(jnp.asarray([0., 0., 1.]), (N, 2, 1)))
-    zeros_a = jnp.zeros((N, env.J))
-    target = q + jnp.sign(qd) * 10.0
-    recovering = jnp.asarray([True, False])
-    terms = env.reward_terms(S, S, kin, zeros_a, zeros_a, jnp.zeros((N, 3)), recovering, jnp.zeros(N),
-                             jnp.ones((N, 2)), jnp.zeros(N),
-                             jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3),
-                             phase=jnp.zeros((N, 2)), target=target)
-    tau = env.actuator_torque(q, qd, target)
-    power_ratio = jnp.abs(tau * qd) / jnp.asarray(env.RATED_POWER)
-    expected = jnp.sum(jax.nn.relu(power_ratio - 1.0), axis=-1)
-    assert env.TERMS[-1] == "getup_energy" and env.WEIGHTS["getup_energy"] == -.05
-    np.testing.assert_allclose(env.RATED_POWER, env.RATED_EFFORT * env.RATED_SPEED, rtol=1e-6)
-    assert float(power_ratio[0, 0]) > 1.0 and float(expected[0]) > 0.0
-    np.testing.assert_allclose(np.asarray(terms["getup_energy"]), np.asarray(expected * jnp.asarray([1., 0.])), rtol=1e-6)
-    np.testing.assert_allclose(np.asarray(env.weighted(terms)["getup_energy"]),
-                               env.DT * -.05 * terms["getup_energy"], rtol=1e-6)
-    assert float(env.weighted(terms)["getup_energy"][0]) < 0.0
-    assert float(terms["getup_energy"][1]) == 0.0
-
-    # Below each motor's own rating, and at zero speed, there is no power penalty.
-    safe_qd = jnp.zeros_like(qd)
-    stopped = env.reward_terms(S[:5] + (safe_qd,), S, kin, zeros_a, zeros_a, jnp.zeros((N, 3)),
-                               recovering, jnp.zeros(N), jnp.ones((N, 2)), jnp.zeros(N),
-                               jnp.asarray(np.stack([-np.ones(env.J), np.ones(env.J)], -1) * 3),
-                               phase=jnp.zeros((N, 2)), target=q)
-    np.testing.assert_allclose(np.asarray(stopped["getup_energy"]), 0.0, atol=1e-7)

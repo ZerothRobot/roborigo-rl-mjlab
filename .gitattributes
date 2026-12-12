@@ -1,5 +1,7 @@
-backups/**/*.npz filter=lfs diff=lfs merge=lfs -text
-backups/**/*.bin filter=lfs diff=lfs merge=lfs -text
-backups/**/*.onnx filter=lfs diff=lfs merge=lfs -text
 data/roborigo/**/*.npz filter=lfs diff=lfs merge=lfs -text
+deploy/**/*.onnx filter=lfs diff=lfs merge=lfs -text
+deploy/**/*.bin filter=lfs diff=lfs merge=lfs -text
+deploy/**/*.npz filter=lfs diff=lfs merge=lfs -text
+docs/policy/**/*.bin filter=lfs diff=lfs merge=lfs -text
+viewer/public/policy/**/*.bin filter=lfs diff=lfs merge=lfs -text
 *.sh text eol=lf

@@ -1,0 +1,405 @@
+{
+  "format": "roborigo-rl-jax-deploy-v1",
+  "name": "origo-rl-jax-gen3-dr-aligned-12450",
+  "model": "policy.onnx",
+  "iteration": 12450,
+  "policy": "avg",
+  "controlHz": 50,
+  "input": {
+    "name": "obs",
+    "dtype": "float32",
+    "shape": [
+      1,
+      296
+    ],
+    "history": 4,
+    "frameDim": 74,
+    "order": "oldest_to_newest",
+    "initialization": "Repeat the initial frame four times; previous action is zero."
+  },
+  "previousActionInput": {
+    "name": "prev_action",
+    "dtype": "float32",
+    "shape": [
+      1,
+      21
+    ],
+    "initialValue": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "frameLayout": [
+    {
+      "name": "gyro_body",
+      "slice": [
+        0,
+        3
+      ],
+      "lowPassPreviousWeight": 0.5
+    },
+    {
+      "name": "projected_gravity",
+      "slice": [
+        3,
+        6
+      ],
+      "formula": "-R[...,2,:] for body-to-world R"
+    },
+    {
+      "name": "command_vx_vy_yaw",
+      "slice": [
+        6,
+        9
+      ]
+    },
+    {
+      "name": "phase_sin_cos",
+      "slice": [
+        9,
+        11
+      ],
+      "periodSeconds": 0.6,
+      "formula": "sin/cos(2*pi*((t*0.02/period)%1)); zero while standing or recovering"
+    },
+    {
+      "name": "joint_position_minus_defaultQ",
+      "slice": [
+        11,
+        32
+      ]
+    },
+    {
+      "name": "joint_velocity",
+      "slice": [
+        32,
+        53
+      ]
+    },
+    {
+      "name": "previous_clean_action",
+      "slice": [
+        53,
+        74
+      ]
+    }
+  ],
+  "output": {
+    "name": "action",
+    "dtype": "float32",
+    "shape": [
+      1,
+      21
+    ],
+    "semantics": "ODE-integrated clean action"
+  },
+  "network": {
+    "normalizationEmbedded": true,
+    "bf16ActivationRoundingEmbedded": true,
+    "layerNormEmbedded": true,
+    "odeEmbedded": true,
+    "activation": "elu",
+    "outputActivation": "linear"
+  },
+  "postprocess": {
+    "formula": "ODE is embedded in ONNX: action=clip(prev_action+clip(raw,-dmax,dmax),-amax,amax)",
+    "dmax": 3.240000009536743,
+    "amax": 20.0,
+    "dt": 0.02,
+    "jointTargetFormula": "q_target=defaultQ+actionScale*action-encoderBias",
+    "initialPreviousAction": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "encoderBias": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "encoderBiasNote": "Replace with the calibrated per-joint bias used by the deployment robot; keep the same sign convention as training."
+  },
+  "joints": [
+    "left_thigh_pitch",
+    "left_thigh_roll",
+    "left_thigh_yaw",
+    "left_knee",
+    "left_ankle_pitch",
+    "left_ankle_roll",
+    "right_thigh_pitch",
+    "right_thigh_roll",
+    "right_thigh_yaw",
+    "right_knee",
+    "right_ankle_pitch",
+    "right_ankle_roll",
+    "torso",
+    "left_arm_pitch",
+    "left_arm_roll",
+    "left_arm_yaw",
+    "left_elbow_pitch",
+    "right_arm_pitch",
+    "right_arm_roll",
+    "right_arm_yaw",
+    "right_elbow_pitch"
+  ],
+  "defaultQ": [
+    -0.10000000149011612,
+    -0.019999999552965164,
+    0.0,
+    0.30000001192092896,
+    -0.20000000298023224,
+    0.02500000037252903,
+    0.10000000149011612,
+    0.019999999552965164,
+    0.0,
+    -0.30000001192092896,
+    0.20000000298023224,
+    -0.02500000037252903,
+    0.0,
+    -0.15000000596046448,
+    0.05000000074505806,
+    0.0,
+    -0.6000000238418579,
+    0.15000000596046448,
+    -0.05000000074505806,
+    0.0,
+    0.6000000238418579
+  ],
+  "actionScale": [
+    0.125,
+    0.125,
+    0.0625,
+    0.125,
+    0.25,
+    0.25,
+    0.125,
+    0.125,
+    0.0625,
+    0.125,
+    0.25,
+    0.25,
+    0.0625,
+    0.08333329856395721,
+    0.08333329856395721,
+    0.08333329856395721,
+    0.08333329856395721,
+    0.08333329856395721,
+    0.08333329856395721,
+    0.08333329856395721,
+    0.08333329856395721
+  ],
+  "kp": [
+    100.0,
+    100.0,
+    80.0,
+    100.0,
+    40.0,
+    40.0,
+    100.0,
+    100.0,
+    80.0,
+    100.0,
+    40.0,
+    40.0,
+    80.0,
+    30.0,
+    30.0,
+    30.0,
+    30.0,
+    30.0,
+    30.0,
+    30.0,
+    30.0
+  ],
+  "kd": [
+    3.0,
+    3.0,
+    2.5,
+    3.0,
+    1.5,
+    1.5,
+    3.0,
+    3.0,
+    2.5,
+    3.0,
+    1.5,
+    1.5,
+    2.5,
+    1.2000000476837158,
+    1.2000000476837158,
+    1.2000000476837158,
+    1.2000000476837158,
+    1.2000000476837158,
+    1.2000000476837158,
+    1.2000000476837158,
+    1.2000000476837158
+  ],
+  "effort": [
+    25.0,
+    25.0,
+    10.0,
+    25.0,
+    10.0,
+    10.0,
+    25.0,
+    25.0,
+    10.0,
+    25.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0,
+    10.0
+  ],
+  "frictionStatic": [
+    0.5099999904632568,
+    0.5099999904632568,
+    0.1459999978542328,
+    0.5099999904632568,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.5099999904632568,
+    0.5099999904632568,
+    0.1459999978542328,
+    0.5099999904632568,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328,
+    0.1459999978542328
+  ],
+  "frictionDynamic": [
+    0.04320000112056732,
+    0.04320000112056732,
+    0.03060000017285347,
+    0.04320000112056732,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.04320000112056732,
+    0.04320000112056732,
+    0.03060000017285347,
+    0.04320000112056732,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347,
+    0.03060000017285347
+  ],
+  "frictionVelocity": 0.01,
+  "gait": {
+    "period": 0.6,
+    "offsets": [
+      0.0,
+      0.5
+    ],
+    "stanceRatio": 0.56
+  },
+  "commandRanges": {
+    "vx": [
+      -0.8,
+      0.8
+    ],
+    "vy": [
+      -0.6,
+      0.6
+    ],
+    "yaw": [
+      -0.8,
+      0.8
+    ]
+  },
+  "validation": "onnx_validation.json",
+  "hardwareStatus": "ONNX Runtime numerical validation passed; dynamic gait and real-hardware deployment are not yet accepted.",
+  "sourceCheckpoint": "source_checkpoint.npz (0011)",
+  "selection": {
+    "rule": "Best balanced saved checkpoint after the get-up phase transition; not simply the latest checkpoint.",
+    "windowIterations": [
+      12200,
+      12700
+    ],
+    "windowMetrics": {
+      "terrainLevel": 1.9821,
+      "trackLin": 0.6682,
+      "trackAng": 0.9284,
+      "fallRate": 0.1394,
+      "upFraction": 0.9753,
+      "getUpRate": 0.99785,
+      "rewardPerControlTick": 0.02153,
+      "actionRateReward": -0.4929
+    },
+    "comparison": "0012/13450 improved terrain to 2.1364 but regressed tracking, falls and action-rate; 0009/10450 tracked better but terrain was only 1.4433."
+  }
+}

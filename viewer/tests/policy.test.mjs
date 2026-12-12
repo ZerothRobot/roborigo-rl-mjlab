@@ -10,11 +10,6 @@ const golden = JSON.parse(await readFile(new URL('golden.json', root), 'utf8'));
 const buffer = await readFile(new URL('latest.bin', root));
 const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
 const policy = new RoboRigoPolicy(manifest, arrayBuffer);
-const alternateManifest = JSON.parse(await readFile(new URL('8550/latest.json', root), 'utf8'));
-const alternateGolden = JSON.parse(await readFile(new URL('8550/golden.json', root), 'utf8'));
-const alternateBuffer = await readFile(new URL('8550/latest.bin', root));
-const alternateArrayBuffer = alternateBuffer.buffer.slice(alternateBuffer.byteOffset, alternateBuffer.byteOffset + alternateBuffer.byteLength);
-const alternatePolicy = new RoboRigoPolicy(alternateManifest, alternateArrayBuffer);
 
 function maxDelta(a, b) {
   assert.equal(a.length, b.length);
@@ -23,29 +18,16 @@ function maxDelta(a, b) {
   return peak;
 }
 
-test('latest policy is the evaluated native 91200-step averaged actor', () => {
-  assert.equal(manifest.iteration, 91200);
+test('latest policy is the 12450-step averaged deployment baseline', () => {
+  assert.equal(manifest.iteration, 12450);
   assert.equal(manifest.policy, 'avg');
-  assert.equal(manifest.inputDim, 288);
+  assert.equal(manifest.inputDim, 296);
   assert.equal(manifest.outputDim, 21);
   assert.ok(Math.abs(manifest.ode.dmax - 3.24) < 1e-7);
   assert.equal(manifest.ode.amax, 20);
-  assert.deepEqual(policy.layers.map((layer) => [layer.input, layer.b.length]), [[288, 512], [512, 256], [256, 128], [128, 21]]);
+  assert.deepEqual(policy.layers.map((layer) => [layer.input, layer.b.length]), [[296, 512], [512, 256], [256, 128], [128, 21]]);
   assert.ok(policy.layers[0].lnG);
   for (const layer of policy.layers.slice(1)) assert.equal(layer.lnG, undefined);
-});
-
-test('8550 comparison policy is retained and independently matches NumPy/JAX', () => {
-  assert.equal(alternateManifest.iteration, 8550);
-  assert.equal(alternateManifest.policy, 'avg');
-  assert.notEqual(alternateManifest.byteLength, 0);
-  for (let i = 0; i < alternateGolden.rawObs.length; i++) {
-    const { raw, action } = alternatePolicy.infer(Float32Array.from(alternateGolden.rawObs[i]), Float32Array.from(alternateGolden.previousAction[i]));
-    assert.ok(maxDelta(raw, alternateGolden.expectedRaw[i]) < 1e-5);
-    assert.ok(maxDelta(action, alternateGolden.expectedIntegrated[i]) < 1e-5);
-    assert.ok(maxDelta(raw, alternateGolden.jaxRaw[i]) < 1e-5);
-    assert.ok(maxDelta(action, alternateGolden.jaxIntegrated[i]) < 1e-5);
-  }
 });
 
 test('JavaScript MLP and ODE match exported NumPy golden cases', () => {

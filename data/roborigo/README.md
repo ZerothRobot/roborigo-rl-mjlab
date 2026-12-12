@@ -1,6 +1,6 @@
 # Training motion data
 
-These are the NPZ inputs read by the `gen3-hourly-ablations` training configuration at source commit `5d85f9ae2bb5565c42c0140333c9c412c0b03d4f`.
+These are the NPZ inputs read by the 12450 baseline training configuration at source commit `e325e44009f0c5f6f48aa19b8e83957eaa077296`.
 
 - `gait/`: 376 walking clips used by the upright reset bank and locomotion prior.
 - `recovery/`: 8 recovery clips used by the floor reset bank and recovery prior.

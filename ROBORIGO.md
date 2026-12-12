@@ -1,13 +1,13 @@
-# RoboRigo RL JAX — Privileged rough-terrain technical contract
+# RoboRigo RL JAX — 12450 rough-terrain technical contract
 
-本文档对应 `ZerothRobot/roborigo-rl-mjlab` 的 `jax-rough` 分支，Python 包为 `roborigo_rl_jax`。
+本文档对应 `ZerothRobot/roborigo-rl-mjlab` 的 `new-jax-rough` 分支，Python 包为 `roborigo_rl_jax`。训练代码快照为 `e325e44009f0c5f6f48aa19b8e83957eaa077296`。
 
 ## 机器人与策略
 
 - 21 个主动关节，采用 RoboRigo 的轴向、限位、默认站姿、基座高度、执行器和动作缩放。
 - `assets/roborigo/roborigo.xml` 使用 22 份原生 STL 构建视觉几何和碰撞几何。
 - 真实仿真使用 MuJoCo Warp 接触求解；世界模型中的接触与碰撞使用可微近似。
-- Actor 单帧包含陀螺仪 3、投影重力 3、速度命令 3、关节位置 21、关节速度 21、上一动作 21，共 72 维；4 帧组成 288 维输入，输出 21 维动作增量。
+- Actor 单帧包含陀螺仪 3、投影重力 3、速度命令 3、关节位置 21、关节速度 21、上一动作 21、步态相位正余弦 2，共 74 维；4 帧组成 296 维输入，输出 21 维动作增量。
 - 世界模型和 Critic 使用 220 维地形几何与 12 维动力学上下文。
 - 地形类型为 `flat`、`rough`、`slope_up`、`slope_down`、`stairs_up`、`stairs_down`、`random_grid`。
 - 台阶与方块主要覆盖约 2–10 cm，粗糙地形约 ±1–3 cm，坡度包络为 0.03–0.16。
@@ -24,22 +24,32 @@
 - 足底摩擦范围为 `[0.3,1.2]`，并采样躯干质心偏移、控制目标编码器偏置、观测白噪声和根速度扰动。
 - 足底摩擦、质心 xyz 与八个动力学缩放组成 12 维动力学上下文。
 
-## 模型与训练记录
+## 12450 模型与训练记录
 
-`backups/terrain-scratch-82250/` 对应 averaged Actor、checkpoint `0319`、iteration `82250` 和 `674,054,144` 环境步。
+`deploy/gen3-dr-aligned-reset040-seed0-3h-12450/` 对应 checkpoint `0011`、iteration `12450` 的 averaged Actor 和 `102,252,544` 环境步，训练计时 `train_s=7337.0865643 s`。
 
-| 计时 | 数值 |
-|---|---:|
-| Wall time | **39524.17 s，658.74 min，约 10 h 58 min 44 s** |
-| `train_s` | 39439.59 s，657.33 min |
+| 配置 | 数值 |
+|---|---|
+| 初始化 | 随机初始化，`load_checkpoint=""` |
+| `num_envs / terrain` | 8192 / 1 |
+| `reset_floor` | 0.4 |
+| `minutes / ckpt_minutes` | 180 / 10 |
+| 行走 AMP | 关闭，`amp_loco_w=0` |
+| 起身 AMP | 开启，`amp_getup=1`、`amp_getup_full=1` |
 
-初始化配置为随机初始化和 `load_checkpoint=""`。完整日志记录至 iteration `87700`、`718,700,544` 环境步和 wall time `42148.33 s`。
+实际完整训练配置保存为部署包中的 `training_config.json`，训练读取的 NPZ 输入保存在 `data/roborigo/`。
 
-![Rough 82250 training curves](backups/terrain-scratch-82250/logs/training-curves.svg)
+## 部署契约
 
-![Rough terrain curriculum curves](backups/terrain-scratch-82250/logs/terrain-curves.svg)
+- `policy.onnx`：默认板端模型，50 Hz，`obs[1,296] + prev_action[1,21] -> action[1,21]`，已嵌入归一化、BF16 激活舍入、LayerNorm、ELU 和 ODE。
+- `policy_raw.onnx`：备选 raw Actor，不是默认板端模型。
+- `web_manifest.json` / `web_weights.bin`：浏览器策略及权重。
+- `source_checkpoint.npz`：iteration 12450 averaged Actor 源权重。
+- `export_onnx_v2.py`：ONNX 导出与复现脚本。
+- `posture.conf` / `deployment.json` / golden 文件：板端配置、来源记录和数值自检。
+- `SHA256SUMS.txt`：部署包逐文件 SHA-256。
 
-工作站采用 AMD Ryzen 9 9950X、NVIDIA GeForce RTX 4090 24 GiB、60 GiB 内存、Python 3.12.3、JAX 0.7.2、MuJoCo 3.17.0 和 Warp 1.19.0。
+ONNX 数值验证共 8 组通过，最大误差约 `4.77e-7`。该结果不替代动态步态和实机验收。`posture.conf` 的 180 度姿态限制用于倒地起身实验，正常行走不应直接沿用。
 
 ## 验证与训练
 
@@ -52,23 +62,14 @@ python tools/check_heads.py --n 1024 --steps 100
 
 ```bash
 python -m roborigo_rl_jax.train \
-  --log_dir runs/terrain-privileged-wm-critic-scratch-12h-v1 \
-  --minutes 720 --num_envs 8192 --nccdmax 8 \
-  --buffer_steps 150 --imag_remat full --terrain 1
+  --log_dir runs/gen3-dr-aligned-reset040-seed0-3h \
+  --minutes 180 --num_envs 8192 --nccdmax 8 \
+  --buffer_steps 150 --imag_remat full --terrain 1 \
+  --reset_floor 0.4 --amp_loco_w 0 \
+  --amp_getup 1 --amp_getup_full 1 --ckpt_minutes 10
 ```
 
 `nconmax=64` 为普通接触容量，`nccdmax=8` 为每世界 CCD scratch 预算。训练日志包含 `overflow_ccd`、`nonfinite` 和 `nonfinite_env`。
-
-## 曲线生成
-
-```bash
-python tools/plot_training_curves.py \
-  --log backups/terrain-scratch-82250/logs/log.jsonl \
-  --selected 82250 \
-  --title "RoboRigo Rough — iteration 82250" \
-  --output backups/terrain-scratch-82250/logs/training-curves.svg \
-  --terrain-output backups/terrain-scratch-82250/logs/terrain-curves.svg
-```
 
 ## 资产构建
 

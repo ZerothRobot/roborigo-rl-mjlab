@@ -1,0 +1,45 @@
+{
+  "format": "roborigo-rl-jax-onnx-validation-v1",
+  "model": "policy.onnx",
+  "rawModel": "policy_raw.onnx",
+  "exporter": "roborigo-rl-jax/tools/export_onnx_v2.py --bf16",
+  "iteration": 12450,
+  "policy": "avg",
+  "onnxVersion": "1.23.2",
+  "onnxruntimeVersion": "1.32.0",
+  "opset": 17,
+  "irVersion": 8,
+  "inputs": [
+    {
+      "name": "obs",
+      "dtype": "float32",
+      "shape": [
+        1,
+        296
+      ]
+    },
+    {
+      "name": "prev_action",
+      "dtype": "float32",
+      "shape": [
+        1,
+        21
+      ]
+    }
+  ],
+  "output": {
+    "name": "action",
+    "dtype": "float32",
+    "shape": [
+      1,
+      21
+    ]
+  },
+  "goldenCases": 8,
+  "rawVsJsMaxAbs": 4.76837158203125e-07,
+  "rawVsJaxMaxAbs": 4.76837158203125e-07,
+  "actionVsJsMaxAbs": 4.76837158203125e-07,
+  "worstJointTargetDeg": 3.415094397496432e-06,
+  "contractMatches0033": true,
+  "passed": true
+}

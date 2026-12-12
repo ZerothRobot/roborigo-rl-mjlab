@@ -70,7 +70,7 @@ def test_level_feet_use_native_upward_sole_normal(sim):
     np.testing.assert_allclose(np.asarray(view.kin.foot_up[0, :, 2]), native_up, rtol=0, atol=1e-6)
 
 
-def test_gen3_flat_weights_stay_full_and_rough_uses_weak_priors():
+def test_full_gen3_phase_and_weights_are_not_downgraded_on_terrain():
     t = jnp.zeros((2,), jnp.int32)
     cmd = jnp.tile(jnp.asarray([.4, 0, 0]), (2, 1))
     _, active, phase_obs = env.gait_state(t, cmd, jnp.zeros((2,), bool))
@@ -80,43 +80,11 @@ def test_gen3_flat_weights_stay_full_and_rough_uses_weak_priors():
     expected = {"action_rate": -.15, "joint_acc": -7.5e-7, "body_ang_vel": -.1, "body_pitch_roll_ang_vel": -1.0,
                 "foot_gait": .5, "foot_clearance": -2.5, "feet_air_time": 1.0,
                 "phase_joint_reference": -.6, "swing_foot_orientation": -1.5}
-    rough = {"action_rate": -.01, "body_ang_vel": 0., "body_pitch_roll_ang_vel": 0.,
-             "foot_gait": .25, "foot_clearance": -.25, "feet_air_time": .20,
-             "phase_joint_reference": -.06, "swing_foot_orientation": 0.}
     for key, value in expected.items():
         assert env.WEIGHTS[key] == value
         terms = {k: jnp.zeros(2) for k in env.TERMS}
         terms[key] = jnp.ones(2)
-        assert env.weighted(terms)[key] == pytest.approx(env.DT * value)
-        assert env.weighted(terms, terrain_adaptive=True)[key] == pytest.approx(env.DT * rough.get(key, value))
-        assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="full")[key] == pytest.approx(env.DT * value)
-        assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_weights_full_clearance")[key] == pytest.approx(env.DT * rough.get(key, value))
-        isolated = value if key == "action_rate" else rough.get(key, value)
-        assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_full_action_rate")[key] == pytest.approx(env.DT * isolated)
-        phase_isolated = value if key in ("action_rate", "phase_joint_reference") else rough.get(key, value)
-        assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_full_action_phase")[key] == pytest.approx(env.DT * phase_isolated)
-        gait_isolated = value if key in ("action_rate", "phase_joint_reference", "foot_gait") else rough.get(key, value)
-        assert env.weighted(terms, terrain_adaptive=True, terrain_rewards="weak_full_action_phase_gait")[key] == pytest.approx(env.DT * gait_isolated)
-
-
-def test_terrain_curriculum_cap_is_task_configurable(sim):
-    assert sim.terrain_max_level == 5
-    assert sim.terrain_rewards == "weak"
-    full = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10, terrain_rewards="full")
-    assert full.terrain_max_level == 10
-    assert full.terrain_rewards == "full"
-    split = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
-                terrain_rewards="weak_weights_full_clearance")
-    assert split.terrain_rewards == "weak_weights_full_clearance"
-    action_rate = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
-                      terrain_rewards="weak_full_action_rate")
-    assert action_rate.terrain_rewards == "weak_full_action_rate"
-    action_phase = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
-                       terrain_rewards="weak_full_action_phase")
-    assert action_phase.terrain_rewards == "weak_full_action_phase"
-    action_phase_gait = Sim(num_envs=2, physics=False, terrain=True, terrain_max_level=10,
-                            terrain_rewards="weak_full_action_phase_gait")
-    assert action_phase_gait.terrain_rewards == "weak_full_action_phase_gait"
+        assert env.weighted(terms, terrain_adaptive=True)[key] == pytest.approx(env.DT * value)
 
 
 def test_group_delays_preserve_command_phase_and_action_channels():

@@ -1,19 +1,18 @@
-# RoboRigo RL JAX Viewer — Rough
+# RoboRigo RL JAX Viewer — 12450 baseline
 
-浏览器地形仿真评测器，使用 MuJoCo 3.16 WASM、5 ms × 4 substeps、50 Hz 控制、288 维 Actor、BF16 MLP、ODE action integration 和观测归一化。物理与策略在浏览器内运行。
+浏览器地形仿真评测器，使用 MuJoCo 3.16 WASM、5 ms × 4 substeps、50 Hz 控制、296 维 Actor、BF16 MLP、ODE action integration 和观测归一化。物理与策略在浏览器内运行。
 
-训练器的世界模型和 Critic 使用 220 维地形几何，浏览器 Actor 使用 288 维本体感知历史。
+训练器的世界模型和 Critic 使用 220 维地形几何，浏览器 Actor 使用 74 维单帧本体感知与步态相位、4 帧历史，共 296 维输入。
 
 ## 策略文件
 
-右侧 **Checkpoint** 提供两份 averaged policy：
+只保留一份 averaged policy：
 
-| Checkpoint | Iteration | 路径 |
-|---|---:|---|
-| `0259.npz` | 91200 | `public/policy/latest.*` |
-| `roborigo-0020.npz` | 8550 | `public/policy/8550/` |
+| Run | Checkpoint | Iteration | 路径 |
+|---|---|---:|---|
+| `gen3-dr-aligned-reset040-seed0-3h` | `0011.npz` | 12450 | `public/policy/latest.*` |
 
-`backups/terrain-scratch-82250/` 提供 iteration `82250` 的策略和导出文件。Checkpoint 切换按所选场景复位。
+`latest.json`、`latest.bin` 和 `golden.json` 与完整部署包 `deploy/gen3-dr-aligned-reset040-seed0-3h-12450/` 中的 Web 产物一致。旧 8550、91200、18300 和 82250 策略不在本分支中。
 
 ## 启动与测试
 
@@ -52,18 +51,11 @@ npm run build
 - 120 rpm 为软转速参考，踝关节参考为 `12 rad/s`。
 - 调试接口：`window.__ROBORIGO__.actuatorTelemetry()` 和 `window.__ROBORIGO__.reset('fallen', 0)`。
 
-## 导出 iteration 82250
+## 12450 导出与部署
 
-在仓库根目录执行：
+完整部署包包含源 averaged Actor、实际训练配置、ONNX/raw ONNX、Web 权重、golden、导出脚本、板端配置和校验记录。`export_onnx_v2.py` 用于 ONNX 导出复现；Web 页面直接读取已验证的 `public/policy/latest.*`。
 
-```powershell
-.venv\Scripts\python.exe tools\export_web_policy.py `
-  backups\terrain-scratch-82250\checkpoints\actor-82250.npz `
-  --metadata backups\terrain-scratch-82250\checkpoints\0319.json `
-  --out viewer\public\policy
-```
-
-`--which avg` 对应 averaged Actor，`--which live` 对应 live Actor。浏览器加载路径为 `public/policy/latest.json`。备份目录的 `exports/` 包含浏览器 manifest 和 BF16 权重。
+ONNX 数值验证通过不代表动态步态或实机验收通过。部署包中的 `posture.conf` 使用倒地起身实验的 180 度姿态限制，正常行走不应直接沿用。
 
 静态试玩版通过以下命令构建：
 
@@ -84,14 +76,15 @@ npm run build -- --outDir ../docs
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/main.js` | UI、调度、checkpoint 与场景 |
+| `src/main.js` | UI、调度与场景 |
 | `src/controls.js` / `src/gamepad.js` | 键盘、摇杆、手柄与速度限幅 |
 | `src/robot-drag.js` | 拖拽与根速度冲量 |
 | `src/simulator.js` | MuJoCo VFS、物理循环、reset、push、电机采样 |
 | `src/actuator-monitor.js` / `src/motor-panel.js` | 电机统计与面板 |
-| `src/observation.js` | 72 维单帧与 4 帧历史 |
+| `src/observation.js` | 74 维单帧与 4 帧历史 |
 | `src/policy.js` | BF16 MLP 与 ODE Actor |
 | `src/scene.js` | STL、材质、碰撞线框与相机 |
-| `../tools/export_web_policy.py` | 策略导出和 JAX 数值对照 |
+| `../tools/export_web_policy.py` | 通用 Web 策略导出和 JAX 数值对照 |
+| `../deploy/gen3-dr-aligned-reset040-seed0-3h-12450/export_onnx_v2.py` | 12450 ONNX 导出与验证 |
 
 每份策略附 `golden.json`，用于 JavaScript 与 JAX 的 raw/integrated action 数值对照。浏览器版本使用名义机器人参数；WASM 与 GPU Warp 的数值结果以各自运行环境为准。

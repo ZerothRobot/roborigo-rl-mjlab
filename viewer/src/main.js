@@ -10,7 +10,7 @@ import { MotorPanel } from './motor-panel.js';
 const $ = (id) => document.getElementById(id);
 const BASE = import.meta.env.BASE_URL;
 const assetUrl = (path) => `${BASE}robot/${path}`;
-const POLICY_URLS = { latest: `${BASE}policy/latest.json`, 8550: `${BASE}policy/8550/latest.json` };
+const POLICY_URLS = { latest: `${BASE}policy/latest.json` };
 const COMMAND_RANGES = { vx: [-0.8, 0.8], vy: [-0.6, 0.6], wz: [-0.8, 0.8] };
 const DEFAULT_NOTICE = '拖拽机器人施加冲量 · 拖动空白旋转视角 · 滚轮缩放';
 const command = { vx: 0, vy: 0, wz: 0 };
@@ -173,7 +173,7 @@ function frame(now) {
 function showPolicy(next) {
   $('policy-name').textContent = next.manifest.label;
   $('policy-iteration').textContent = `ITER ${next.manifest.iteration}`;
-  $('policy-select').value = next.manifest.iteration === 8550 ? '8550' : 'latest';
+  $('policy-select').value = 'latest';
 }
 
 async function selectPolicy(id) {

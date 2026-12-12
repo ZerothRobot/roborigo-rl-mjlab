@@ -39,7 +39,7 @@ test('policy and physics share the exact joint and actuator contract', () => {
   assert.equal(assets.starts.fallen.length, 8);
 });
 
-test('72-D observation exactly follows gyro, gravity, command, q, qd and last action', () => {
+test('74-D observation exactly follows gyro, gravity, command, gait phase, q, qd and last action', () => {
   const start = assets.starts.standing;
   const qpos = Float64Array.from(start.qpos);
   const qvel = Float64Array.from(start.qvel);
@@ -48,21 +48,22 @@ test('72-D observation exactly follows gyro, gravity, command, q, qd and last ac
   const lastAction = Float32Array.from({ length: 21 }, (_, i) => i / 100);
   const command = { vx: 0.4, vy: -0.1, wz: 0.2, heading: null };
   const frame = observationFrame(qpos, qvel, lastAction, command, assets);
-  assert.equal(frame.length, 72);
+  assert.equal(frame.length, 74);
   assert.deepEqual([...frame.slice(0, 9)], [0.11, -0.12, 0.13, 0, 0, -1, 0.4, -0.1, 0.2].map(Math.fround));
+  assert.deepEqual([...frame.slice(9, 11)], [0, 1]);
   for (let i = 0; i < 21; i++) {
-    assert.equal(frame[9 + i], Math.fround(start.qpos[7 + i] - assets.defaultQ[i]));
-    assert.equal(frame[30 + i], Math.fround(qvel[6 + i]));
-    assert.equal(frame[51 + i], lastAction[i]);
+    assert.equal(frame[11 + i], Math.fround(start.qpos[7 + i] - assets.defaultQ[i]));
+    assert.equal(frame[32 + i], Math.fround(qvel[6 + i]));
+    assert.equal(frame[53 + i], lastAction[i]);
   }
-  assert.equal(frame[30], Math.fround(0.71));
-  assert.equal(frame[50], Math.fround(-0.72));
+  assert.equal(frame[32], Math.fround(0.71));
+  assert.equal(frame[52], Math.fround(-0.72));
   const history = new ObservationHistory(assets);
   const first = history.reset(qpos, qvel, lastAction, command).slice();
   const secondCommand = { ...command, vx: -0.2 };
   const updated = history.push(qpos, qvel, lastAction, secondCommand);
-  assert.deepEqual([...updated.slice(0, 216)], [...first.slice(72, 288)]);
-  assert.equal(updated.at(-66), Math.fround(-0.2));
+  assert.deepEqual([...updated.slice(0, 222)], [...first.slice(74, 296)]);
+  assert.equal(updated.at(-68), Math.fround(-0.2));
 });
 
 test('74-D gait observation uses the full command norm and recovering gate', () => {

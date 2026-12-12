@@ -160,9 +160,6 @@ class Config:
     seed: int = 0
     log_dir: str = "runs/roborigo-rl-jax"
     load_checkpoint: str = ""  # optional full-state .npz to resume from (same model/config shapes)
-    init_actor: str = ""  # policy NPZ: averaged actor + frozen obs norm only; all learning state is fresh
-    terrain_max_level: int = 5  # R01 explicitly restores the full ten-level course.
-    terrain_rewards: str = "weak"  # weak/full; weak_weights_full_clearance isolates clearance under weak weights
     jax_cache: str = "~/.cache/roborigo-rl-jax/jax"
     xla_flags: str = "--xla_gpu_enable_triton_gemm=false"
 
@@ -171,7 +168,7 @@ class RoboRigoRL:
     def __init__(self, cfg: Config):
         self.cfg = c = cfg
         set_jax(c.jax_cache)
-        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push), nccdmax=c.nccdmax, terrain=bool(c.terrain), terrain_max_level=c.terrain_max_level, terrain_rewards=c.terrain_rewards)
+        self.sim = Sim(c.num_envs, c.nconmax, c.njmax, c.walk_dir, c.floor_dir, bool(c.random_start), c.seed, c.reset_floor, c.prob_shove, bool(c.push), nccdmax=c.nccdmax, terrain=bool(c.terrain))
         self.J = self.JS = env.J  # joints (actions, targets) and the world model's q, qd
         self.ode = bool(c.ode)
         self.ode_dmax = c.ode_dmax if c.ode_dmax > 0 else None
@@ -422,8 +419,8 @@ class RoboRigoRL:
             phase, _, _ = env.gait_state(t1, c_obs, recovering)
             terms = env.reward_terms(S, S1, v1.kin, a, a_last, c_obs, recovering, d, contact1, zeros, sim.q_soft,
                                      clearance_target=v1.swing_target, footstep=footstep, phase=phase,
-                                     terrain_adaptive=sim.course is not None, target=effective_target, terrain_rewards=sim.terrain_rewards)
-            r = sum(env.weighted(terms, sim.course is not None, sim.terrain_rewards).values())
+                                     terrain_adaptive=sim.course is not None)
+            r = sum(env.weighted(terms).values())
             if use_amp:  # the gates of the two styles at this step: the locomotion one while up, the get-up one while not yet up
                 frame1 = amp.frame(S1, sim.key_positions(S1[0], S1[1], S1[4]))
                 moving = (jnp.linalg.norm(c_obs[:, :2], axis=-1) + jnp.abs(c_obs[:, 2]) > 0.05).astype(jnp.float32)
@@ -803,42 +800,6 @@ def save_policy(path, carry, meta, ode=None):
         json.dump(meta, f)
 
 
-def load_actor(carry, path, ode=None):
-    """Initialize only the averaged actor and obs norm from an exported policy.
-
-    The actor starts from the deployment weights, with a matching frozen
-    normalizer. Optimizers, WM, critic, AMP state, replay and curriculum are
-    deliberately left fresh; this is not a full-checkpoint resume.
-    """
-    with np.load(path, allow_pickle=False) as z:
-        if ode is not None and "ode/dmax" in z.files:
-            for key, current in zip(("ode/dmax", "ode/amax"), ode):
-                expected = 0.0 if current is None else float(current)
-                if not np.isclose(float(z[key]), expected):
-                    raise ValueError(f"{path}: {key}={float(z[key])} does not match this run ({expected})")
-        avg = []
-        for i, layer in enumerate(carry["avg"]):
-            restored = {}
-            for name, value in layer.items():
-                a = np.asarray(z[f"avg/{i}/{name}"], dtype=value.dtype)
-                if a.shape != value.shape:
-                    raise ValueError(f"{path}: avg/{i}/{name} has {a.shape}, expected {value.shape}")
-                restored[name] = jnp.asarray(a)
-            avg.append(restored)
-        norm = {}
-        for name in ("mean", "var"):
-            value = carry["obs_norm"][name]
-            a = np.asarray(z[f"obs_norm/{name}"], dtype=value.dtype)
-            if a.shape != value.shape:
-                raise ValueError(f"{path}: obs_norm/{name} has {a.shape}, expected {value.shape}")
-            norm[name] = jnp.asarray(a)
-        norm["count"] = jnp.asarray(2e8, dtype=carry["obs_norm"]["count"].dtype)
-    # Live and averaged actors must own distinct device buffers. Sharing the
-    # same arrays makes JIT donation receive one buffer through two leaves.
-    pi = jax.tree.map(lambda x: jnp.array(x, copy=True), avg)
-    return {**carry, "pi": pi, "avg": avg, "obs_norm": norm}
-
-
 def parse(argv=None) -> Config:
     p = argparse.ArgumentParser(description="RoboRigo RL JAX: train RoboRigo velocity tracking and fall recovery through its learned world model.")
     for f in dataclasses.fields(Config):
@@ -856,15 +817,10 @@ def main(argv=None):
     with open(os.path.join(cfg.log_dir, "config.json"), "w") as f:
         json.dump(dataclasses.asdict(cfg), f, indent=1)
     xs = RoboRigoRL(cfg)
-    if cfg.load_checkpoint and cfg.init_actor:
-        raise SystemExit("--load_checkpoint and --init_actor are mutually exclusive: choose full resume or actor-only initialization")
     carry = xs.init(jax.random.PRNGKey(cfg.seed))
     if cfg.load_checkpoint:
         carry = load_full(carry, cfg.load_checkpoint, expanded_dim=xs.terrain_dim)
         print(f"[roborigo-rl-jax] resumed full state from {cfg.load_checkpoint}", flush=True)
-    elif cfg.init_actor:
-        carry = load_actor(carry, cfg.init_actor, (xs.ode_dmax, xs.ode_amax))
-        print(f"[roborigo-rl-jax] initialized averaged actor and frozen obs norm from {cfg.init_actor}; all other state is fresh", flush=True)
     if cfg.terrain:
         # Keep the deployed actor unchanged; privileged models receive terrain and zero-padded input weights.
         carry = {**carry, "speed_scale": jnp.ones(3, jnp.float32), "terrain_level": jnp.zeros((), jnp.int32),

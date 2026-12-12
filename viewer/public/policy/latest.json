@@ -1,18 +1,26 @@
 {
   "format": "roborigo-rl-jax-browser-mlp-v1",
-  "name": "latest",
-  "label": "RoboRigo \u00b7 iteration 91200 \u00b7 avg",
-  "sourceCheckpoint": "0259.npz",
-  "iteration": 91200,
-  "trainSeconds": 31335.26317358017,
-  "envSteps": 747372544.0,
+  "name": "origo-rl-jax-gen3-dr-aligned-12450",
+  "label": "RoboRigo · iteration 12450 · avg",
+  "sourceCheckpoint": "0011.npz",
+  "iteration": 12450,
+  "trainSeconds": 7337.0865643024445,
+  "envSteps": 102252544.0,
   "weights": "latest.bin",
-  "byteLength": 1266004,
+  "byteLength": 1282452,
   "policy": "avg",
-  "inputDim": 288,
+  "inputDim": 296,
   "outputDim": 21,
-  "frameDim": 72,
+  "frameDim": 74,
   "history": 4,
+  "gait": {
+    "period": 0.6,
+    "offsets": [
+      0.0,
+      0.5
+    ],
+    "stanceRatio": 0.56
+  },
   "controlHz": 50,
   "obsClip": 10.0,
   "normalizerEps": 0.0001,
@@ -64,11 +72,11 @@
     -0.15000000596046448,
     0.05000000074505806,
     0.0,
-    0.6000000238418579,
+    -0.6000000238418579,
     0.15000000596046448,
     -0.05000000074505806,
     0.0,
-    -0.6000000238418579
+    0.6000000238418579
   ],
   "actionScale": [
     0.125,
@@ -212,31 +220,31 @@
   "tensors": {
     "norm/mean": {
       "offset": 0,
-      "length": 288,
+      "length": 296,
       "shape": [
-        288
+        296
       ],
       "dtype": "float32"
     },
     "norm/var": {
-      "offset": 1152,
-      "length": 288,
+      "offset": 1184,
+      "length": 296,
       "shape": [
-        288
+        296
       ],
       "dtype": "float32"
     },
     "layers/0/w": {
-      "offset": 2304,
-      "length": 147456,
+      "offset": 2368,
+      "length": 151552,
       "shape": [
-        288,
+        296,
         512
       ],
       "dtype": "float32"
     },
     "layers/0/b": {
-      "offset": 592128,
+      "offset": 608576,
       "length": 512,
       "shape": [
         512
@@ -244,7 +252,7 @@
       "dtype": "float32"
     },
     "layers/0/ln_g": {
-      "offset": 594176,
+      "offset": 610624,
       "length": 512,
       "shape": [
         512
@@ -252,7 +260,7 @@
       "dtype": "float32"
     },
     "layers/0/ln_b": {
-      "offset": 596224,
+      "offset": 612672,
       "length": 512,
       "shape": [
         512
@@ -260,7 +268,7 @@
       "dtype": "float32"
     },
     "layers/1/w": {
-      "offset": 598272,
+      "offset": 614720,
       "length": 131072,
       "shape": [
         512,
@@ -269,7 +277,7 @@
       "dtype": "float32"
     },
     "layers/1/b": {
-      "offset": 1122560,
+      "offset": 1139008,
       "length": 256,
       "shape": [
         256
@@ -277,7 +285,7 @@
       "dtype": "float32"
     },
     "layers/2/w": {
-      "offset": 1123584,
+      "offset": 1140032,
       "length": 32768,
       "shape": [
         256,
@@ -286,7 +294,7 @@
       "dtype": "float32"
     },
     "layers/2/b": {
-      "offset": 1254656,
+      "offset": 1271104,
       "length": 128,
       "shape": [
         128
@@ -294,7 +302,7 @@
       "dtype": "float32"
     },
     "layers/3/w": {
-      "offset": 1255168,
+      "offset": 1271616,
       "length": 2688,
       "shape": [
         128,
@@ -303,7 +311,7 @@
       "dtype": "float32"
     },
     "layers/3/b": {
-      "offset": 1265920,
+      "offset": 1282368,
       "length": 21,
       "shape": [
         21
@@ -312,7 +320,7 @@
     }
   },
   "validation": {
-    "jaxRawMaxAbs": 6.258487701416016e-07,
-    "jaxOdeMaxAbs": 5.960464477539062e-07
+    "jaxRawMaxAbs": 2.384185791015625E-07,
+    "jaxOdeMaxAbs": 2.384185791015625E-07
   }
 }
