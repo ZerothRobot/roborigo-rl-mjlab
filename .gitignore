@@ -4,7 +4,13 @@ __pycache__/
 .pytest_cache/
 .tmp/
 runs/
-data/
+data/*
+!data/roborigo/
+data/roborigo/*
+!data/roborigo/gait/
+!data/roborigo/recovery/
+!data/roborigo/README.md
+!data/roborigo/SHA256SUMS.txt
 assets/meshes/
 MUJOCO_LOG.TXT
 .DS_Store

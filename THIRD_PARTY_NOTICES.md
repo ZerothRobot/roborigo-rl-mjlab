@@ -4,7 +4,7 @@
 
 RoboRigo RL JAX derives from [InstantAMP](https://github.com/RoboticsResearchHubVN/InstantAMP), whose MIT copyright notice is retained in [`LICENSE`](LICENSE). The project, Python module and browser format names have been migrated without changing the ownership of upstream work.
 
-The RoboRigo MJCF, native STL meshes and converted clips under `assets/roborigo` and `data/roborigo` are project-specific adaptations of canonical RoboRigo inputs. Their conversion contract is recorded in [`ROBORIGO.md`](ROBORIGO.md); the Unitree G1 asset and motion notices below do not describe these RoboRigo files. The converted motion clips are supplied locally and are not distributed in the GitHub repository.
+The RoboRigo MJCF, native STL meshes and converted clips under `assets/roborigo` and `data/roborigo` are project-specific adaptations of canonical RoboRigo inputs. Their conversion contract is recorded in [`ROBORIGO.md`](ROBORIGO.md); the Unitree G1 asset and motion notices below do not describe these RoboRigo files. The converted motion clips used by the training configuration are distributed under `data/roborigo` with Git LFS.
 
 ## XSoma
 
