@@ -268,6 +268,15 @@ def test_rewards_and_amp_frame_shapes():
     phase_clearance = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
                             profile="weak_full_action_phase")
     np.testing.assert_allclose(np.asarray(phase_clearance["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
+    action_phase_gait = env.weighted(rough, terrain_adaptive=True, terrain_rewards="weak_full_action_phase_gait")
+    np.testing.assert_allclose(np.asarray(action_phase_gait["action_rate"]), env.DT * -.15 * rough["action_rate"])
+    np.testing.assert_allclose(np.asarray(action_phase_gait["phase_joint_reference"]), env.DT * -.6 * rough["phase_joint_reference"])
+    np.testing.assert_allclose(np.asarray(action_phase_gait["foot_gait"]), env.DT * .5 * rough["foot_gait"])
+    np.testing.assert_allclose(np.asarray(action_phase_gait["feet_air_time"]), env.DT * .20 * rough["feet_air_time"])
+    np.testing.assert_allclose(np.asarray(action_phase_gait["foot_clearance"]), env.DT * -.25 * rough["foot_clearance"])
+    phase_gait_clearance = terms(move_cmd, obstacle_kin, phase, ctarget=obstacle_target, terrain=True,
+                                 profile="weak_full_action_phase_gait")
+    np.testing.assert_allclose(np.asarray(phase_gait_clearance["foot_clearance"]), np.asarray(rough["foot_clearance"]), rtol=1e-6)
     np.testing.assert_allclose(np.asarray(rough_weighted["feet_air_time"]), env.DT * .20 * rough["feet_air_time"])
     np.testing.assert_allclose(np.asarray(rough_weighted["phase_joint_reference"]), env.DT * -.06 * rough["phase_joint_reference"])
     np.testing.assert_allclose(np.asarray(rough_weighted["body_pitch_roll_ang_vel"]), 0., atol=0)

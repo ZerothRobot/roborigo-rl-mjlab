@@ -267,7 +267,7 @@ class Sim:
         self.naconmax, self.naccdmax = contact_budget(num_envs, nconmax, nccdmax)
         self.reset_floor, self.prob_shove, self.push = reset_floor, prob_shove, push
         self.course = TerrainCourse() if terrain else None
-        if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate", "weak_full_action_phase"):
+        if terrain_rewards not in ("weak", "full", "weak_weights_full_clearance", "weak_full_action_rate", "weak_full_action_phase", "weak_full_action_phase_gait"):
             raise ValueError(f"unknown terrain reward profile: {terrain_rewards}")
         self.terrain_rewards = terrain_rewards
         self.terrain_max_level = min(terrain_max_level, self.course.origins.shape[0] - 1) if self.course is not None else 0
