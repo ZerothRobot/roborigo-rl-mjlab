@@ -192,3 +192,11 @@ R01B 90 分钟与 12450 部署窗口的同定义未加权量：动作变化 `9.0
 - 保持弱地形速度加权抬脚、弱 `feet_air_time=+0.20`、全量 action_rate 和 phase_joint_reference，以及其余全部弱权重；完整平地奖励、DR、课程、`amp_loco_w=0`、起身 AMP 和逐电机恢复功率约束不变。
 - 启动器：`tools/train_gen3_terrain_r07_90m.sh`；启动前必须完成 38 项回归、shell 语法检查和实际 config diff。不预设更强步态奖励整体更优。
 
+## R07 启动记录
+
+- R07 于 `2026-12-12T09:19:49+08:00` 启动，PID `260470`，run 为 `runs/r07-weak-full-action-phase-gait-no-loco-amp-actor12450-seed0`；启动前 R06 已退出且 GPU 空闲。
+- code commit `b7633d82d3fec3b3d556044f4873d467f431833f`，已推送。26 项奖励/流水核心回归、8 项地形回归和 4 项任务配置回归全部通过，共 38 项；`bash -n` 通过。
+- 实际 config 与 R06 除 `log_dir` 外仅 `terrain_rewards: weak_full_action_phase → weak_full_action_phase_gait`，对应唯一实验权重 `foot_gait: +0.25 → +0.5`；其余配置逐项相同。
+- 首轮有效日志 `it 50`：671,744 环境步，起身 `68/68`，`nonfinite/nonfinite_env/overflow_ccd/diverged/wm_gated/gn_gated` 均为 0；随后 `it 200` 进程正常、GPU 约 8982 MiB。该结果只证明干净启动，不构成 foot_gait 效果结论。
+- 下一次接续：`2026-12-12 11:00:00 +08:00`，复用现有任务；若仍在训练或收尾则顺延 15 分钟。12450 ONNX、Web 和部署包保持不变。
+
